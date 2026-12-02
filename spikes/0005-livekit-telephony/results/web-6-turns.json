@@ -1,0 +1,38 @@
+{
+  "mode": "web",
+  "room": "call-web-4e7219",
+  "turns": [
+    {
+      "caller": "Hi, I would like to book a teeth cleaning.",
+      "voice_to_voice_s": 5.87,
+      "agent_speech_s": 3.22
+    },
+    {
+      "caller": "Tomorrow morning, if possible.",
+      "voice_to_voice_s": 6.08,
+      "agent_speech_s": 5.74
+    },
+    {
+      "caller": "My name is Priya Nair.",
+      "voice_to_voice_s": 5.65,
+      "agent_speech_s": 4.09
+    },
+    {
+      "caller": "Yes, ten o'clock is fine.",
+      "voice_to_voice_s": 6.1,
+      "agent_speech_s": 6.26
+    },
+    {
+      "caller": "Do you take walk-ins on Saturday?",
+      "voice_to_voice_s": 5.45,
+      "agent_speech_s": 5.09
+    },
+    {
+      "caller": "Thank you, goodbye.",
+      "voice_to_voice_s": 4.83,
+      "agent_speech_s": 2.07
+    }
+  ],
+  "greeting_after_s": 1.67,
+  "heard": "Hi, this is a Shah Smile Dental's AI Assistant. This call is recorded so we can serve you better. How can I help? Sure thing, when would you like the appointment scheduled? I'm sorry, our tomorrow morning slots are all booked. How about later today or another day? Hello, pre- and near, how can I assist you with your appointment booking today? Great, your two screening at 10 a.m. tomorrow is booked. Thank you for choosing Smile Dental. Walkins are not accepted on Saturdays, can I help with anything else today? You're welcome, have a great day."
+}

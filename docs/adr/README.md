@@ -3,7 +3,7 @@
 | # | Decision | Status |
 |---|---|---|
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
-| [0002](0002-livekit-agents-runtime.md) | LiveKit server, SIP and Agents as the media and agent runtime | Accepted (spike to confirm) |
+| [0002](0002-livekit-agents-runtime.md) | LiveKit server, SIP and Agents as the media and agent runtime | Accepted (confirmed by spike #5) |
 | [0003](0003-cascaded-pipeline-default.md) | Cascaded STT → LLM → TTS by default; speech-to-speech optional | Accepted |
 | [0004](0004-python-uv-monorepo.md) | Python monorepo with a uv workspace; FastAPI control plane | Accepted |
 | [0005](0005-declarative-agent-spec.md) | Declarative, versioned AgentSpec: state graph + LLM nodes | Accepted |
