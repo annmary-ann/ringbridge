@@ -22,7 +22,8 @@ kind: Agent
 metadata: { name: my-agent, description: optional }
 spec:
   language:    { default: en-IN, allowed: [hi-IN], detect: true }
-  voice:       { engine: cascaded, stt: {...}, llm: {...}, tts: {...}, overrides: { hi-IN: {...} } }
+  voice:       { engine: cascaded, stt: {...}, llm: {...}, tts: {...},
+                 fallbacks: { llm: [...] }, turn: {...}, overrides: { hi-IN: {...} } }
   persona:     "Who the agent is and how it talks."
   disclosures: { greeting: "Hi, this is ... an AI assistant. This call is recorded." }
   business:    { timezone: Asia/Kolkata, hours: { mon-sat: "09:00-19:00", sun: closed }, knowledge: [...] }
@@ -31,6 +32,12 @@ spec:
 ```
 
 Unknown keys are errors everywhere, so a typo like `persnoa:` is caught instead of ignored.
+
+`voice` picks a provider for each stage (`stt`, `llm`, `tts`): a block like
+`{ provider: ollama, model: "qwen2.5:3b", options: {...} }`. `fallbacks` lists providers
+tried in order when one fails, and `turn` sets endpointing and interruptions. `overrides`
+replaces a stage's provider for one language. Providers, their options and the defaults are
+in [providers](providers.md).
 
 ## Nodes
 

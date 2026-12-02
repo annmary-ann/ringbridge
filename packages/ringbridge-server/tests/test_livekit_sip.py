@@ -6,6 +6,7 @@ Skipped when LiveKit is not reachable, unless RINGBRIDGE_REQUIRE_LIVEKIT=1 (set 
 from __future__ import annotations
 
 import os
+import secrets
 import socket
 import uuid
 from collections.abc import AsyncIterator
@@ -51,10 +52,13 @@ async def _inbound_trunk(sip: LiveKitSip, trunk_id: str) -> api.SIPInboundTrunkI
 
 
 async def test_trunk_and_dispatch_rule_lifecycle(livekit: LiveKitSip) -> None:
+    # Random numbers: LiveKit refuses two trunks with the same number, and a dev stack
+    # may already have trunks registered.
+    first, second = (f"+9155501{secrets.randbelow(10**5):05d}" for _ in range(2))
     spec = TrunkSpec(
         id=uuid.uuid4(),
         name=f"test-{uuid.uuid4().hex[:8]}",
-        numbers=["+914842000123"],
+        numbers=[first],
         allowed_addresses=["203.0.113.0/24"],
         auth_username="pbx",
         auth_password="initial-secret",
@@ -63,7 +67,7 @@ async def test_trunk_and_dispatch_rule_lifecycle(livekit: LiveKitSip) -> None:
     rule_id = await livekit.ensure_dispatch(spec, trunk_id)
     try:
         info = await _inbound_trunk(livekit, trunk_id)
-        assert list(info.numbers) == ["+914842000123"]
+        assert list(info.numbers) == [first]
         assert list(info.allowed_addresses) == ["203.0.113.0/24"]
         assert info.name == f"ringbridge:{spec.name}"
 
@@ -79,14 +83,14 @@ async def test_trunk_and_dispatch_rule_lifecycle(livekit: LiveKitSip) -> None:
         updated = TrunkSpec(
             id=spec.id,
             name=spec.name,
-            numbers=["+914842000123", "+914842000124"],
+            numbers=[first, second],
             livekit_trunk_id=trunk_id,
             livekit_dispatch_rule_id=rule_id,
         )
         assert await livekit.ensure_trunk(updated) == trunk_id
         assert await livekit.ensure_dispatch(updated, trunk_id) == rule_id
         info = await _inbound_trunk(livekit, trunk_id)
-        assert list(info.numbers) == ["+914842000123", "+914842000124"]
+        assert list(info.numbers) == [first, second]
         assert list(info.allowed_addresses) == []  # emptied, not left as it was
 
         # Deleted in LiveKit behind our back: the next sync recreates both.

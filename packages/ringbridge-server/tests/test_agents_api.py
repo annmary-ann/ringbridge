@@ -24,7 +24,7 @@ async def _agent(client: httpx.AsyncClient, name: str = NAME) -> str:
 
 def _variant(spec_text: str, n: int) -> str:
     """The example spec with a different description, so it hashes differently."""
-    old = "  description: Front desk for a dental clinic in Kochi; English and Hindi."
+    old = "  description: Front desk for a dental clinic in Kochi."
     assert old in spec_text
     return spec_text.replace(old, f"  description: Variant {n}")
 

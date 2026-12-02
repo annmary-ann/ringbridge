@@ -105,6 +105,38 @@
       "title": "Disclosures",
       "type": "object"
     },
+    "Fallbacks": {
+      "additionalProperties": false,
+      "description": "Providers tried in order when the main one fails or times out.",
+      "properties": {
+        "llm": {
+          "items": {
+            "$ref": "#/$defs/LLMRef"
+          },
+          "maxItems": 3,
+          "title": "Llm",
+          "type": "array"
+        },
+        "stt": {
+          "items": {
+            "$ref": "#/$defs/ProviderRef"
+          },
+          "maxItems": 3,
+          "title": "Stt",
+          "type": "array"
+        },
+        "tts": {
+          "items": {
+            "$ref": "#/$defs/ProviderRef"
+          },
+          "maxItems": 3,
+          "title": "Tts",
+          "type": "array"
+        }
+      },
+      "title": "Fallbacks",
+      "type": "object"
+    },
     "FollowUp": {
       "additionalProperties": false,
       "properties": {
@@ -737,6 +769,59 @@
       "title": "Transition",
       "type": "object"
     },
+    "TurnConfig": {
+      "additionalProperties": false,
+      "description": "When the caller's turn ends and whether they can interrupt the agent.",
+      "properties": {
+        "allow_interruptions": {
+          "default": true,
+          "description": "The caller can talk over the agent.",
+          "title": "Allow Interruptions",
+          "type": "boolean"
+        },
+        "max_endpointing_delay_s": {
+          "default": 3.0,
+          "description": "Reply after this long even if unsure the turn ended.",
+          "maximum": 10.0,
+          "minimum": 0.5,
+          "title": "Max Endpointing Delay S",
+          "type": "number"
+        },
+        "min_endpointing_delay_s": {
+          "default": 0.5,
+          "description": "Wait at least this long before replying.",
+          "maximum": 5.0,
+          "minimum": 0.0,
+          "title": "Min Endpointing Delay S",
+          "type": "number"
+        },
+        "min_interruption_s": {
+          "default": 0.5,
+          "description": "Speech needed before the agent stops talking.",
+          "maximum": 5.0,
+          "minimum": 0.0,
+          "title": "Min Interruption S",
+          "type": "number"
+        },
+        "min_interruption_words": {
+          "default": 0,
+          "maximum": 10,
+          "minimum": 0,
+          "title": "Min Interruption Words",
+          "type": "integer"
+        },
+        "min_silence_s": {
+          "default": 0.55,
+          "description": "Silence that ends the caller's speech (VAD).",
+          "maximum": 3.0,
+          "minimum": 0.1,
+          "title": "Min Silence S",
+          "type": "number"
+        }
+      },
+      "title": "TurnConfig",
+      "type": "object"
+    },
     "VoiceConfig": {
       "additionalProperties": false,
       "properties": {
@@ -749,6 +834,9 @@
           ],
           "title": "Engine",
           "type": "string"
+        },
+        "fallbacks": {
+          "$ref": "#/$defs/Fallbacks"
         },
         "llm": {
           "$ref": "#/$defs/LLMRef"
@@ -768,6 +856,9 @@
         },
         "tts": {
           "$ref": "#/$defs/ProviderRef"
+        },
+        "turn": {
+          "$ref": "#/$defs/TurnConfig"
         }
       },
       "required": [

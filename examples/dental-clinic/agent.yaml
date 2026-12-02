@@ -5,22 +5,22 @@ apiVersion: ringbridge.dev/v1alpha1
 kind: Agent
 metadata:
   name: smile-dental-receptionist
-  description: Front desk for a dental clinic in Kochi; English and Hindi.
+  description: Front desk for a dental clinic in Kochi.
 
 spec:
   language:
     default: en-IN
-    allowed: [hi-IN]
-    detect: true
 
+  # Free local models from `uv run poe up-local` (docs/providers.md).
   voice:
-    stt: { provider: deepgram, model: nova-3 }
-    llm: { provider: openai, model: gpt-4.1-mini, temperature: 0.3 }
-    tts: { provider: cartesia, voice: "asha-en-in" }
-    overrides:
-      hi-IN:
-        stt: { provider: sarvam }
-        tts: { provider: sarvam, voice: "asha-hi" }
+    stt: { provider: speaches, model: Systran/faster-whisper-base }
+    llm: { provider: ollama, model: "qwen2.5:3b", temperature: 0.3 }
+    tts: { provider: speaches, model: speaches-ai/piper-en_US-amy-low, voice: amy }
+    # The same agent on any OpenAI-compatible API, e.g. Groq for the LLM:
+    # llm:
+    #   provider: openai-compatible
+    #   model: llama-3.3-70b-versatile
+    #   options: { base_url: "https://api.groq.com/openai/v1", api_key_env: RINGBRIDGE_PROVIDER_GROQ_API_KEY }
 
   persona: |
     You are Asha, the front desk assistant at Smile Dental in Kochi.

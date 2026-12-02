@@ -25,7 +25,7 @@ async def _trunk(client: httpx.AsyncClient, **fields: Any) -> dict[str, Any]:
 
 async def _agent_with_versions(client: httpx.AsyncClient, spec_text: str, count: int) -> str:
     agent = (await client.post("/v1/agents", json={"name": "smile-dental-receptionist"})).json()
-    old = "  description: Front desk for a dental clinic in Kochi; English and Hindi."
+    old = "  description: Front desk for a dental clinic in Kochi."
     for n in range(count):
         r = await client.post(
             f"/v1/agents/{agent['id']}/versions",
