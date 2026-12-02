@@ -1,0 +1,267 @@
+"""Control-plane client, event reporting and per-call decisions. No LiveKit, no server."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+import yaml
+
+from ringbridge_agent import call
+from ringbridge_agent.controlplane import ControlPlane, Route, RoutedAgent
+from ringbridge_agent.providers import Registry
+from ringbridge_agent.reporting import EventReporter
+from ringbridge_agent.worker import WorkerSettings
+
+EXAMPLE = Path(__file__).resolve().parents[3] / "examples" / "dental-clinic" / "agent.yaml"
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+def example_spec(**voice: Any) -> dict[str, Any]:
+    data: dict[str, Any] = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    data["spec"]["voice"].update(voice)
+    return data
+
+
+def route(
+    action: str = "answer", spec: dict[str, Any] | None = None, reason: str | None = None
+) -> Route:
+    agent = RoutedAgent("a1", "smile", "v1", 1, spec if spec is not None else example_spec())
+    return Route("c1", action, reason, agent if action == "answer" else None, "+919800000001")
+
+
+# ------------------------------------------------------------------ numbers
+
+
+@pytest.mark.parametrize(
+    ("kind", "attributes", "metadata", "expected"),
+    [
+        ("sip", {"sip.trunkPhoneNumber": "+914842000123", "sip.phoneNumber": "+91980"}, "",
+         call.Numbers("+914842000123", "+91980")),
+        ("sip", {}, "", None),
+        ("web", {}, json.dumps({"to_number": "+914842000123"}),
+         call.Numbers("+914842000123", None)),
+        ("web", {}, json.dumps({"to_number": "+1", "from_number": "+2"}), call.Numbers("+1", "+2")),
+        ("web", {}, "", None),
+        ("web", {}, "not json", None),
+        ("web", {}, "[1, 2]", None),
+    ],
+)  # fmt: skip
+def test_numbers_for(kind: str, attributes: dict[str, str], metadata: str, expected: Any) -> None:
+    assert call.numbers_for(kind, attributes, metadata) == expected
+
+
+# ------------------------------------------------------------------ prepare
+
+REGISTRY = Registry.discover()
+
+
+def test_answer_when_routed_and_runnable() -> None:
+    decision = call.prepare(route(), REGISTRY)
+    assert isinstance(decision, call.Answer)
+    assert decision.spec.metadata.name == "smile-dental-receptionist"
+    assert [r.provider for r in decision.plan.llm] == ["ollama"]
+
+
+def test_control_plane_rejection_is_passed_on() -> None:
+    assert call.prepare(route("reject", reason="unknown_number"), REGISTRY) == call.Reject(
+        "unknown_number"
+    )
+
+
+def test_agent_this_worker_cannot_run_is_rejected_fast() -> None:
+    spec = example_spec(tts={"provider": "cartesia", "voice": "x"})
+    decision = call.prepare(route(spec=spec), REGISTRY)
+    assert isinstance(decision, call.Reject)
+    assert decision.reason == "provider_unavailable"
+    assert "no tts provider 'cartesia' is installed" in decision.detail
+
+
+def test_spec_the_worker_does_not_understand_is_rejected() -> None:
+    decision = call.prepare(route(spec={"apiVersion": "ringbridge.dev/v9"}), REGISTRY)
+    assert isinstance(decision, call.Reject)
+    assert decision.reason == "invalid_spec"
+
+
+def test_greeting_and_instructions() -> None:
+    answer = call.prepare(route(), REGISTRY)
+    assert isinstance(answer, call.Answer)
+    assert "AI assistant" in call.greeting(answer.spec)
+    text = call.instructions(answer.spec)
+    assert text.startswith("You are Asha")
+    assert "Your current goal:" in text
+
+
+@pytest.mark.parametrize(
+    ("metric", "expected"),
+    [
+        ({"type": "llm_metrics", "ttft": 1.25}, [("llm_ttft_ms", 1250.0)]),
+        ({"type": "llm_metrics", "ttft": -1}, []),
+        ({"type": "tts_metrics", "ttfb": 0.3}, [("tts_ttfb_ms", 300.0)]),
+        ({"type": "stt_metrics", "duration": 2.0}, [("stt_ms", 2000.0)]),
+        ({"type": "stt_metrics", "duration": 0.0}, []),  # streaming STT reports no duration
+        ({"type": "eou_metrics", "end_of_utterance_delay": 0.75}, [("eou_delay_ms", 750.0)]),
+        ({"type": "vad_metrics"}, []),
+    ],
+)
+def test_metric_points(metric: dict[str, Any], expected: list[Any]) -> None:
+    got = call.metric_points(SimpleNamespace(**metric))
+    assert [name for name, _ in got] == [name for name, _ in expected]
+    assert [v for _, v in got] == pytest.approx([v for _, v in expected])
+
+
+# ------------------------------------------------------------------ control plane client
+
+
+class FakeServer:
+    def __init__(self) -> None:
+        self.requests: list[httpx.Request] = []
+        self.token_ttl = 900
+        self.events_fail = 0
+
+    def __call__(self, req: httpx.Request) -> httpx.Response:
+        self.requests.append(req)
+        if req.url.path == "/internal/auth/token":
+            assert req.headers["authorization"] == "Bearer secret"
+            n = sum(r.url.path == "/internal/auth/token" for r in self.requests)
+            return httpx.Response(
+                200, json={"token": f"t{n}", "expires_at": time.time() + self.token_ttl}
+            )
+        assert req.headers["authorization"].startswith("Bearer t")
+        if req.url.path == "/internal/calls/inbound":
+            return httpx.Response(
+                201,
+                json={
+                    "call": {"id": "c9"},
+                    "action": "answer",
+                    "reason": None,
+                    "agent": {"id": "a", "name": "n", "version_id": "v", "version": 2, "spec": {}},
+                    "caller": {"number": "+1", "contact": None},
+                },
+            )
+        if self.events_fail:
+            self.events_fail -= 1
+            return httpx.Response(503)
+        n = len(json.loads(req.content)["events"])
+        return httpx.Response(200, json={"accepted": n, "duplicates": [], "status": "in_progress"})
+
+
+@pytest.mark.anyio
+async def test_client_gets_a_token_and_reuses_it() -> None:
+    server = FakeServer()
+    cp = ControlPlane("http://cp", "secret", transport=httpx.MockTransport(server))
+    r = await cp.route_inbound("call-1", "+914842000123", "+1")
+    assert (r.call_id, r.action, r.agent and r.agent.version, r.caller_number) == (
+        "c9",
+        "answer",
+        2,
+        "+1",
+    )
+    await cp.send_events("c9", [{"x": 1}])
+    paths = [q.url.path for q in server.requests]
+    assert paths == ["/internal/auth/token", "/internal/calls/inbound", "/internal/calls/c9/events"]
+    await cp.aclose()
+
+
+@pytest.mark.anyio
+async def test_client_refreshes_a_token_close_to_expiry() -> None:
+    server = FakeServer()
+    server.token_ttl = 30  # inside the refresh margin: every call refreshes
+    cp = ControlPlane("http://cp", "secret", transport=httpx.MockTransport(server))
+    await cp.send_events("c", [])
+    await cp.send_events("c", [])
+    assert sum(q.url.path == "/internal/auth/token" for q in server.requests) == 2
+    await cp.aclose()
+
+
+# ------------------------------------------------------------------ event reporter
+
+
+class Recorder:
+    def __init__(self, fail_times: int = 0) -> None:
+        self.batches: list[list[dict[str, Any]]] = []
+        self.fail_times = fail_times
+
+    async def __call__(self, call_id: str, events: list[dict[str, Any]]) -> None:
+        if self.fail_times:
+            self.fail_times -= 1
+            raise httpx.ConnectError("down")
+        self.batches.append(list(events))
+
+
+@pytest.mark.anyio
+async def test_events_are_ordered_and_sent_in_batches() -> None:
+    sent = Recorder()
+    r = EventReporter("c1", sent, flush_interval_s=0.01, max_batch=2)
+    r.start()
+    r.call_started("+1", "+2")
+    r.turn("agent", "Hello")
+    r.turn("caller", "   ")  # empty transcripts are dropped
+    r.metric("llm_ttft_ms", 812.34)
+    assert r.call_ended("caller_hangup")
+    assert not r.call_ended("worker_shutdown")  # only the first end counts
+    assert await r.aclose()
+    events = [e for b in sent.batches for e in b]
+    assert [(e["type"], e["seq"]) for e in events] == [
+        ("call.started", 0), ("turn", 1), ("metric", 2), ("call.ended", 3),
+    ]  # fmt: skip
+    assert all(len(b) <= 2 for b in sent.batches)
+    assert events[2]["value"] == 812.3
+    assert events[3]["reason"] == "caller_hangup"
+    assert len({e["event_id"] for e in events}) == 4
+
+
+@pytest.mark.anyio
+async def test_failed_sends_are_retried_with_the_same_ids() -> None:
+    sent = Recorder(fail_times=2)
+    r = EventReporter("c1", sent, max_attempts=5)
+    r.turn("agent", "Hi")
+    assert await r.flush()
+    assert [e["event_id"] for e in sent.batches[0]] == ["w0"]
+
+
+@pytest.mark.anyio
+async def test_undeliverable_events_are_reported_not_raised(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    r = EventReporter("c1", Recorder(fail_times=99), max_attempts=2)
+    r.turn("agent", "Hi")
+    assert not await r.flush()
+    assert any(rec.getMessage() == "call events not delivered" for rec in caplog.records)
+
+
+@pytest.mark.anyio
+async def test_background_loop_flushes_without_being_asked() -> None:
+    sent = Recorder()
+    r = EventReporter("c1", sent, flush_interval_s=0.01)
+    r.start()
+    r.turn("agent", "Hi")
+    for _ in range(100):
+        if sent.batches:
+            break
+        await asyncio.sleep(0.01)
+    assert sent.batches
+    await r.aclose()
+
+
+# ------------------------------------------------------------------ settings
+
+
+def test_worker_settings_need_the_secret() -> None:
+    with pytest.raises(SystemExit, match="RINGBRIDGE_WORKER_TOKEN"):
+        WorkerSettings.from_env({})
+    s = WorkerSettings.from_env(
+        {"RINGBRIDGE_WORKER_TOKEN": "x", "RINGBRIDGE_SERVER_URL": "http://cp:8088"}
+    )
+    assert (s.server_url, s.agent_name) == ("http://cp:8088", "ringbridge")
+    assert "x" not in repr(s)
