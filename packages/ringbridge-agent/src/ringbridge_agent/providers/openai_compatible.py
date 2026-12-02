@@ -77,14 +77,22 @@ class OpenAICompatible(ProviderFactory):
     def model(self, ref: ProviderRef) -> str:
         return ref.model or ""
 
+    def limits(self, ref: ProviderRef) -> tuple[float, int]:
+        return (
+            float(ref.options.get("timeout_s", self.default_timeout_s)),
+            int(ref.options.get("max_retries", self.default_retries)),
+        )
+
     def client(self, ref: ProviderRef, ctx: BuildContext) -> Any:
         from openai import AsyncOpenAI
 
+        timeout, _ = self.limits(ref)
+        # Retries are LiveKit's job (see limits); retrying here too would multiply them.
         return AsyncOpenAI(
             base_url=self.base_url(ref, ctx),
             api_key=self.api_key(ref, ctx),
-            timeout=float(ref.options.get("timeout_s", self.default_timeout_s)),
-            max_retries=int(ref.options.get("max_retries", self.default_retries)),
+            timeout=timeout,
+            max_retries=0,
         )
 
     # ---------------------------------------------------------------- build

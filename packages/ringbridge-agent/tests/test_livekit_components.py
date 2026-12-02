@@ -174,3 +174,23 @@ async def test_warm_up_failures_are_logged_not_raised(
         getattr(r, "stage", "") for r in caplog.records if r.getMessage() == "warm-up failed"
     )
     assert stages == ["llm", "stt", "tts"]
+
+
+@pytest.mark.anyio
+async def test_session_uses_each_providers_time_limits(spec_factory: Any) -> None:
+    """LiveKit's own 10 s per request would cut off a CPU model; the provider's limit wins."""
+    voice = {
+        "stt": {"provider": "speaches"},
+        "llm": {"provider": "ollama", "options": {"timeout_s": 120}},
+        "tts": {"provider": "fake"},
+        "fallbacks": {"llm": [{"provider": "fake"}]},
+    }
+    p = plan(spec_factory(voice))
+    session = build_session(p, REGISTRY, env={})
+    opts = session.conn_options
+    assert (opts.llm_conn_options.timeout, opts.llm_conn_options.max_retry) == (120, 0)
+    assert opts.llm_conn_options.liveness_timeout == 120
+    assert (opts.stt_conn_options.timeout, opts.stt_conn_options.max_retry) == (60, 0)
+    assert (opts.tts_conn_options.timeout, opts.tts_conn_options.max_retry) == (10, 3)
+    parts = build_components(p, REGISTRY, env={})
+    assert parts["llm"]._attempt_timeout == 120

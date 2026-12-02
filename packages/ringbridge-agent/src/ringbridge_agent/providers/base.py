@@ -69,6 +69,12 @@ class ProviderFactory(ABC):
     def create(self, ref: ProviderRef, ctx: BuildContext) -> Any:
         """Return a LiveKit Agents STT, LLM or TTS for this spec block."""
 
+    def limits(self, ref: ProviderRef) -> tuple[float, int]:  # noqa: ARG002 - for overrides
+        """(timeout in seconds, retries) for one request. LiveKit applies these around every
+        request and they override any timeout inside the provider's own client. The default is
+        LiveKit's own: 10 s and 3 retries."""
+        return 10.0, 3
+
     async def warm_up(self, ref: ProviderRef, ctx: BuildContext) -> None:  # noqa: B027
         """Load models before the first call needs them. Optional; the default does nothing."""
 

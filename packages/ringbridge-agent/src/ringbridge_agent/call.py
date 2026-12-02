@@ -77,14 +77,6 @@ def greeting(spec: AgentSpec) -> str:
     return spec.spec.disclosures.greeting.strip()
 
 
-def instructions(spec: AgentSpec) -> str:
-    """The persona plus the start node's goal. The graph runtime (#11) moves between nodes."""
-    body = spec.spec
-    start = body.graph.nodes[body.graph.start]
-    goal = start.goal or ""
-    return f"{body.persona.strip()}\n\nYour current goal: {goal}".strip()
-
-
 def metric_points(m: Any) -> list[tuple[str, float]]:
     """LiveKit Agents metrics worth keeping per call, in milliseconds."""
     kind = getattr(m, "type", "")

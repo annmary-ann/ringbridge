@@ -11,16 +11,18 @@ import asyncio
 import functools
 import logging
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 from livekit import rtc
-from livekit.agents import Agent, AgentServer, JobContext
+from livekit.agents import AgentServer, JobContext
 
 from ringbridge_agent import call
 from ringbridge_agent.controlplane import ControlPlane
+from ringbridge_agent.graph.engine import Moved
+from ringbridge_agent.graph.runtime import GraphRuntime
 from ringbridge_agent.pipeline import build_session, warm_up
 from ringbridge_agent.providers import Registry
 from ringbridge_agent.reporting import EventReporter
@@ -114,7 +116,11 @@ async def handle_call(ctx: JobContext, settings: WorkerSettings, registry: Regis
 
     def end(reason: str, status: Any = "completed") -> None:
         if events.call_ended(reason, status):
+            runtime.silence.stop()
             ending.append(asyncio.create_task(_finish(ctx, events, cp, session)))
+
+    runtime = GraphRuntime(decision.spec, hooks=WorkerHooks(events, end, lambda: runtime))
+    runtime.attach(session)
 
     async def apologise_and_end() -> None:
         try:
@@ -132,6 +138,7 @@ async def handle_call(ctx: JobContext, settings: WorkerSettings, registry: Regis
                 "caller" if role == "user" else "agent",
                 getattr(item, "text_content", None) or "",
                 interrupted=bool(getattr(item, "interrupted", False)),
+                node=runtime.state.current,
             )
 
     def _on_metrics(ev: Any) -> None:
@@ -163,9 +170,35 @@ async def handle_call(ctx: JobContext, settings: WorkerSettings, registry: Regis
     ctx.add_shutdown_callback(_on_shutdown)
 
     events.call_started(numbers.caller, numbers.dialled)
-    await session.start(Agent(instructions=call.instructions(decision.spec)), room=ctx.room)
+    await session.start(runtime.start_agent(), room=ctx.room)
     if text := call.greeting(decision.spec):
         session.say(text, allow_interruptions=False)
+
+
+class WorkerHooks:
+    """Connects the graph runtime to call events and to hanging up."""
+
+    def __init__(
+        self,
+        events: EventReporter,
+        end: Callable[[str], None],
+        runtime: Callable[[], GraphRuntime],
+    ) -> None:
+        self._events, self._end, self._runtime = events, end, runtime
+
+    def transition(self, moved: Moved) -> None:
+        self._events.transition(moved.from_node, moved.to_node, moved.reason)
+
+    def tool_call(self, name: str, arguments: dict[str, Any]) -> str:
+        return self._events.tool_call(name, arguments, node=self._runtime().state.current)
+
+    def tool_result(
+        self, call_id: str, name: str, ok: bool, result: str, duration_ms: float
+    ) -> None:
+        self._events.tool_result(call_id, name, ok, result, duration_ms)
+
+    async def end_call(self, reason: str) -> None:
+        self._end(reason)
 
 
 async def _finish(

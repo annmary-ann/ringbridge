@@ -46,13 +46,40 @@ Control can block the audio libraries it needs.
 4. **Warm up.** The main STT, LLM and TTS models are loaded before speaking (up to 3 minutes).
    A cold local model would otherwise time out on the first reply.
 5. **Greet.** The disclosure greeting from the spec is spoken first and can't be interrupted.
-6. **Talk.** The agent runs the persona and the start node's goal. The graph runtime (#11)
-   adds node transitions, slots and tools.
+6. **Talk.** The conversation follows the spec's graph (see below).
 7. **Report.** Turns, latency metrics (`llm_ttft_ms`, `tts_ttfb_ms`, `stt_ms`,
    `eou_delay_ms`) and the call's start and end go to the control plane as call events. They are
    batched, retried with the same ids, and never block the conversation.
 8. **End.** When the caller hangs up, `call.ended` is sent at once, instead of waiting for the
    job's shutdown hook, which may not finish when the room is torn down.
+
+## The conversation graph
+
+Each node of the spec's `graph` runs as its own LiveKit agent, with instructions built from the
+persona, the node's goal, the slots it collects, what is already known, and where it can go next.
+The LLM proposes; the runtime decides:
+
+| The LLM calls | The runtime |
+|---|---|
+| `record_details` with some of the node's slots | Checks each value against its type (enum values, `YYYY-MM-DD`, `HH:MM`, E.164 phone, email, ...), stores the good ones, and says back what was refused and what is still needed |
+| `go_to(step)` | Allows only the node's own transitions, and only once every **required** slot of the node is filled. A refusal goes back to the LLM as a tool error saying what to collect first |
+| A spec tool (`calendar.book`, `crm.lookup_contact`, ...) | Calls the connector. Until connectors exist (#18-#22) it answers that the tool is not connected, so the agent doesn't claim it was done |
+| `call.end` | Ends the call |
+
+Only the current node's tools are offered, so a booking tool can't be called from triage.
+Transitions and tool calls are reported as call events, and every turn carries the node it
+happened in.
+
+**Limits per node:**
+
+- `max_turns`: after that many caller turns in the node, the call goes to a node with
+  `action: transfer` if the current node has a transition to one; otherwise the agent apologises
+  and ends the call.
+- `silence_timeout_s` (default 15 s): after that long without the caller speaking, the agent asks
+  if they are still there; a second silence in a row ends the call politely.
+
+**Handoff nodes** (`action: transfer`) currently promise a call back and end the call. Live
+transfer to a person arrives with #26.
 
 ## When something breaks
 
