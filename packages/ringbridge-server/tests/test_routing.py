@@ -12,7 +12,7 @@ from ringbridge_server.routing import normalize_number
 
 AUTH = {"authorization": f"Bearer {worker_auth.issue('test-worker-token', 3600).token}"}
 NUMBER = "+914842000123"
-OLD_DESCRIPTION = "  description: Front desk for a dental clinic in Kochi; English and Hindi."
+OLD_DESCRIPTION = "  description: Front desk for a dental clinic in Kochi."
 
 
 @pytest.mark.parametrize(

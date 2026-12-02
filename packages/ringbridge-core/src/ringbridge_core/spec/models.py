@@ -72,11 +72,46 @@ class VoiceOverride(Strict):
     tts: ProviderRef | None = None
 
 
+class Fallbacks(Strict):
+    """Providers tried in order when the main one fails or times out."""
+
+    stt: list[ProviderRef] = Field(default_factory=list, max_length=3)
+    llm: list[LLMRef] = Field(default_factory=list, max_length=3)
+    tts: list[ProviderRef] = Field(default_factory=list, max_length=3)
+
+
+class TurnConfig(Strict):
+    """When the caller's turn ends and whether they can interrupt the agent."""
+
+    min_silence_s: float = Field(
+        0.55, ge=0.1, le=3.0, description="Silence that ends the caller's speech (VAD)."
+    )
+    min_endpointing_delay_s: float = Field(
+        0.5, ge=0.0, le=5.0, description="Wait at least this long before replying."
+    )
+    max_endpointing_delay_s: float = Field(
+        3.0, ge=0.5, le=10.0, description="Reply after this long even if unsure the turn ended."
+    )
+    allow_interruptions: bool = Field(True, description="The caller can talk over the agent.")
+    min_interruption_s: float = Field(
+        0.5, ge=0.0, le=5.0, description="Speech needed before the agent stops talking."
+    )
+    min_interruption_words: int = Field(0, ge=0, le=10)
+
+    @model_validator(mode="after")
+    def _delays_ordered(self) -> TurnConfig:
+        if self.max_endpointing_delay_s < self.min_endpointing_delay_s:
+            raise ValueError("max_endpointing_delay_s must be >= min_endpointing_delay_s")
+        return self
+
+
 class VoiceConfig(Strict):
     engine: Literal["cascaded", "realtime"] = Field("cascaded", description="ADR-0003.")
     stt: ProviderRef
     llm: LLMRef
     tts: ProviderRef
+    fallbacks: Fallbacks = Field(default_factory=Fallbacks)
+    turn: TurnConfig = Field(default_factory=TurnConfig)
     overrides: dict[Locale, VoiceOverride] = Field(
         default_factory=dict, description="Per-locale provider overrides (ADR-0014)."
     )

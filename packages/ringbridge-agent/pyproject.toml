@@ -14,6 +14,8 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
+    "jsonschema>=4.23",
+    "livekit-agents[openai,silero]==1.9.0",
     "ringbridge-core",
 ]
 
@@ -30,3 +32,15 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ringbridge_agent"]
+
+# Built-in providers. Third-party packages register theirs the same way (ADR-0016).
+[project.entry-points."ringbridge.providers"]
+openai-compatible-llm = "ringbridge_agent.providers.openai_compatible:LLM"
+openai-compatible-stt = "ringbridge_agent.providers.openai_compatible:STT"
+openai-compatible-tts = "ringbridge_agent.providers.openai_compatible:TTS"
+ollama-llm = "ringbridge_agent.providers.openai_compatible:OLLAMA"
+speaches-stt = "ringbridge_agent.providers.openai_compatible:SPEACHES_STT"
+speaches-tts = "ringbridge_agent.providers.openai_compatible:SPEACHES_TTS"
+fake-llm = "ringbridge_agent.providers.fake:LLM"
+fake-stt = "ringbridge_agent.providers.fake:STT"
+fake-tts = "ringbridge_agent.providers.fake:TTS"

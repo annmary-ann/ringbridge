@@ -54,38 +54,130 @@ agent's `voice` section:
 `curl localhost:8089/v1/registry?task=text-to-speech` (or `automatic-speech-recognition`) lists
 everything Speaches can download.
 
+## Built-in providers
+
+`uv run python -c "from ringbridge_agent.providers import Registry; [print(f.kind, f.id) for f in Registry.discover()]"`
+lists what is installed. The built-ins:
+
+| `provider:` | Stages | What it is |
+|---|---|---|
+| `ollama` | llm | Local LLM. Default model `qwen2.5:3b`, server `RINGBRIDGE_OLLAMA_URL` or `http://localhost:11436` |
+| `speaches` | stt, tts | Local speech. Defaults `Systran/faster-whisper-base` and `speaches-ai/piper-en_US-amy-low` (voice `amy`), server `RINGBRIDGE_SPEECH_URL` or `http://localhost:8089` |
+| `openai-compatible` | stt, llm, tts | Any OpenAI-style API; needs `model`, and usually `options.base_url` |
+| `fake` | stt, llm, tts | Scripted and instant, for tests: `options: { text, reply, fail }` |
+
+The local presets are tuned for a CPU: a 90 s (LLM) or 60 s (speech) timeout and no retries,
+because a retry only restarts the same slow request. Before a call is answered, the worker
+**warms up** the main providers. Ollama loads the model and keeps it loaded for 30 minutes;
+Speaches downloads the model if needed, then loads it. A cold model takes longer to load than a
+request timeout, so without warm-up the first reply never arrives (telephony spike, #5).
+
 ## Any OpenAI-compatible API
 
-The `openai-compatible` provider talks to anything that speaks the OpenAI API, with a
-`base_url` option. Ollama, vLLM, LM Studio, llama.cpp server, Groq, Together, OpenRouter,
-Gemini's OpenAI endpoint and OpenAI itself all work, and so does Speaches for audio:
+The `openai-compatible` provider talks to anything that speaks the OpenAI API. Ollama, vLLM,
+LM Studio, llama.cpp server, Groq, Together, OpenRouter, Gemini's OpenAI endpoint and OpenAI itself
+all work, and so does Speaches for audio. Moving the example agent from local models to Groq is
+a YAML change:
 
 ```yaml
 voice:
-  stt: { provider: openai-compatible, model: Systran/faster-whisper-base,
-         options: { base_url: "http://localhost:8089/v1" } }
-  llm: { provider: openai-compatible, model: qwen2.5:3b,
-         options: { base_url: "http://localhost:11436/v1" } }
-  tts: { provider: openai-compatible, model: speaches-ai/piper-en_US-amy-low, voice: amy,
-         options: { base_url: "http://localhost:8089/v1" } }
+  llm:
+    provider: openai-compatible
+    model: llama-3.3-70b-versatile
+    options:
+      base_url: "https://api.groq.com/openai/v1"
+      api_key_env: RINGBRIDGE_PROVIDER_GROQ_API_KEY   # the key itself stays in the environment
 ```
 
-The provider registry that reads this arrives with the agent worker (#10); the shape above is
-what it will accept.
+| Option | Stages | |
+|---|---|---|
+| `base_url` | all | API root. Omit for api.openai.com |
+| `api_key_env` | all | Name of the env var with the key. Omit for servers that need none |
+| `timeout_s`, `max_retries` | all | Defaults 30 s and 2 (local presets: see above) |
+| `max_completion_tokens` | llm | Cap reply length |
+| `prompt` | stt | Words to expect, e.g. the business's name and services |
+| `response_format`, `speed` | tts | Audio format; speaking speed 0.25–4 |
+
+Unknown options are errors, so a typo is caught when the agent is validated, not on a call.
+
+## Fallbacks and turn-taking
+
+```yaml
+voice:
+  llm: { provider: ollama }
+  fallbacks:
+    llm: [{ provider: openai-compatible, model: llama-3.3-70b-versatile, options: {...} }]
+  turn:
+    min_silence_s: 0.55            # silence that ends the caller's speech
+    min_endpointing_delay_s: 0.5   # wait at least this long before replying
+    max_endpointing_delay_s: 3.0
+    allow_interruptions: true      # the caller can talk over the agent
+    min_interruption_s: 0.5
+```
+
+When the main provider of a stage fails or times out, the next one in `fallbacks` takes over for
+that request. Up to three fallbacks per stage. Every `turn` setting has the default shown.
 
 ## Hosted providers (your own account)
 
-Hosted providers (Deepgram, Cartesia, ElevenLabs, Anthropic, Sarvam, ...) are optional extras,
-installed only by people who use them, for example `ringbridge-agent[deepgram]`.
+Hosted providers (Deepgram, Cartesia, ElevenLabs, Anthropic, Sarvam, ...) are optional packages,
+installed only by people who use them. Until one exists for a provider, use its OpenAI-compatible
+endpoint if it has one.
 
-- Keys live in the environment as `RINGBRIDGE_PROVIDER_<ID>_API_KEY` (for example
-  `RINGBRIDGE_PROVIDER_DEEPGRAM_API_KEY`), never in agent files. See `.env.example`.
+- Keys live in the environment, named by `options.api_key_env` (convention:
+  `RINGBRIDGE_PROVIDER_<NAME>_API_KEY`), never in agent files. See `.env.example`.
 - Each provider's own pricing page is the source of truth for cost. Set spending limits in its
   dashboard before using it in production.
-- CI never uses hosted providers or secrets: tests run on fakes.
+- CI never uses hosted providers or secrets: tests run on the `fake` providers.
 
 ## Write your own provider
 
-A provider is a Python package that registers a factory under the `ringbridge.providers`
-entry point and passes the shared contract tests. The interface is in ADR-0016; the
-step-by-step guide comes with the provider registry (#10).
+A provider is a Python package with a factory class registered under the `ringbridge.providers`
+entry point:
+
+```python
+from typing import Any
+
+from ringbridge_agent.providers import BuildContext, ProviderFactory
+from ringbridge_core.spec.models import ProviderRef
+
+
+class AcmeTTS(ProviderFactory):
+    kind = "tts"
+    id = "acme"  # what `provider:` says in an AgentSpec
+    description = "Acme Voices TTS"
+
+    def options_schema(self) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {"api_key_env": {"type": "string"}, "speed": {"type": "number"}},
+            "additionalProperties": False,
+        }
+
+    def create(self, ref: ProviderRef, ctx: BuildContext) -> Any:
+        from acme_livekit_plugin import TTS  # import LiveKit code here, not at module level
+
+        key = ctx.secret(str(ref.options.get("api_key_env", "RINGBRIDGE_PROVIDER_ACME_API_KEY")))
+        return TTS(api_key=key, voice=ref.voice, speed=ref.options.get("speed", 1.0))
+
+
+ACME_TTS = AcmeTTS()
+```
+
+```toml
+# pyproject.toml
+[project.entry-points."ringbridge.providers"]
+acme-tts = "ringbridge_provider_acme:ACME_TTS"
+```
+
+`create` returns a LiveKit Agents `STT`, `LLM` or `TTS`, so any provider with a LiveKit plugin
+needs only this thin factory. Override `warm_up` if the model should be loaded before calls.
+Then pass the contract in your tests; it needs no network:
+
+```python
+from ringbridge_agent.testing import check_provider_contract
+
+
+def test_contract() -> None:
+    check_provider_contract(ACME_TTS, env={"RINGBRIDGE_PROVIDER_ACME_API_KEY": "test"})
+```
