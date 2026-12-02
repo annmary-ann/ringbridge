@@ -1,6 +1,6 @@
 # ADR-0002: LiveKit (server, SIP, Agents) as the media and agent runtime
 
-- Status: Accepted (to be confirmed by the M0 telephony spike, #5)
+- Status: Accepted, confirmed by the telephony spike on 2026-12-02 ([write-up](../spikes/livekit-telephony.md))
 - Date: 2026-11-19
 
 ## Context
@@ -17,4 +17,4 @@ Use **LiveKit server + LiveKit SIP** for media and telephony, and the **LiveKit 
 ## Consequences
 - Self-hosters run LiveKit server, LiveKit SIP and Redis. Compose handles this.
 - We follow LiveKit Agents' release cadence. Pin versions and keep our graph runtime behind our own interfaces so the dependency can be swapped.
-- The M0 spike must prove: inbound SIP → agent, outbound dial, SIP REFER transfer, and measured latency.
+- The M0 spike had to prove inbound SIP → agent, outbound dial, SIP REFER transfer, and measured latency. It proved inbound SIP, outbound dial, web calls and latency on free local models ([write-up](../spikes/livekit-telephony.md)). REFER transfer could not be tested fairly in a loopback setup and moved to the human handoff work (#26).
