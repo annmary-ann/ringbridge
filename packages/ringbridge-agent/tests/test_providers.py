@@ -214,3 +214,8 @@ async def test_speaches_warm_up_downloads_then_loads(requests: list[Any]) -> Non
         ("POST", "/v1/models/Systran/faster-whisper-base"),
         ("POST", "/api/ps/Systran/faster-whisper-base"),  # 409 already loaded: fine
     ]
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"

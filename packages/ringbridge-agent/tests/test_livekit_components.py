@@ -3,9 +3,12 @@ skipped where they can't load (Windows with Smart App Control); CI runs them on 
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 # PyAV (audio decoding) is what Windows Smart App Control blocks; LiveKit Agents needs it.
 pytest.importorskip("av", reason="PyAV cannot load here (see CONTRIBUTING)")
@@ -17,9 +20,29 @@ from livekit.agents import AgentSession, llm, stt, tts
 from ringbridge_agent.pipeline import build_components, build_session, plan, warm_up
 from ringbridge_agent.providers import BuildContext, ProviderFactory, Registry
 from ringbridge_agent.testing import ContractError, check_provider_contract
+from ringbridge_core.spec import AgentSpec
 from ringbridge_core.spec.models import LLMRef, ProviderRef
 
 REGISTRY = Registry.discover()
+EXAMPLE = Path(__file__).resolve().parents[3] / "examples" / "dental-clinic" / "agent.yaml"
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+@pytest.fixture
+def spec_factory() -> Callable[..., AgentSpec]:
+    """The dental example, optionally with a different `voice` section."""
+
+    def make(voice: dict[str, Any] | None = None) -> AgentSpec:
+        data = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+        if voice is not None:
+            data["spec"]["voice"] = voice
+        return AgentSpec.model_validate(data)
+
+    return make
 
 
 @pytest.mark.parametrize("factory", list(REGISTRY), ids=lambda f: f"{f.kind}-{f.id}")
