@@ -61,7 +61,7 @@ class Registry:
 
     def check_spec(self, spec: AgentSpec) -> list[Issue]:
         """Every provider block in the spec: installed, model given, options valid."""
-        issues = []
+        issues: list[Issue] = []
         for path, kind, ref in _provider_blocks(spec):
             issues.extend(Issue("error", path, msg) for msg in self.problems(kind, ref))
         return issues

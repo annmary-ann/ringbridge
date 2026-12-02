@@ -10,6 +10,7 @@ from livekit.agents import (
     DEFAULT_API_CONNECT_OPTIONS,
     APIConnectionError,
     APIConnectOptions,
+    LanguageCode,
     llm,
     stt,
     tts,
@@ -19,7 +20,7 @@ from livekit.agents.utils import AudioBuffer
 SAMPLE_RATE = 24000
 
 
-class FakeSTT(stt.STT):
+class FakeSTT(stt.STT[Any]):
     def __init__(self, *, text: str, fail: bool, language: str) -> None:
         super().__init__(capabilities=stt.STTCapabilities(streaming=False, interim_results=False))
         self._text, self._fail, self._language = text, fail, language
@@ -35,11 +36,11 @@ class FakeSTT(stt.STT):
             raise APIConnectionError("fake STT is set to fail")
         return stt.SpeechEvent(
             type=stt.SpeechEventType.FINAL_TRANSCRIPT,
-            alternatives=[stt.SpeechData(language=self._language, text=self._text)],
+            alternatives=[stt.SpeechData(language=LanguageCode(self._language), text=self._text)],
         )
 
 
-class FakeLLM(llm.LLM):
+class FakeLLM(llm.LLM[Any]):
     def __init__(self, *, reply: str, fail: bool, delay_s: float) -> None:
         super().__init__()
         self.reply, self.fail, self.delay_s = reply, fail, delay_s
@@ -72,7 +73,7 @@ class _FakeLLMStream(llm.LLMStream):
             )
 
 
-class FakeTTS(tts.TTS):
+class FakeTTS(tts.TTS[Any]):
     """Silence, 40 ms per character, so the pipeline has real audio frames to play."""
 
     def __init__(self, *, fail: bool) -> None:

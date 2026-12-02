@@ -67,8 +67,8 @@ def check(p: Plan, registry: Registry) -> list[str]:
     return [
         f"{kind}[{i}] {ref.provider}: {msg}"
         for kind in ("stt", "llm", "tts")
-        for i, ref in enumerate(p.refs(kind))  # type: ignore[arg-type]
-        for msg in registry.problems(kind, ref)  # type: ignore[arg-type]
+        for i, ref in enumerate(p.refs(kind))
+        for msg in registry.problems(kind, ref)
     ]
 
 
@@ -84,8 +84,8 @@ def build_components(p: Plan, registry: Registry, env: dict[str, str]) -> dict[K
     }
     out: dict[Kind, Any] = {}
     for kind in ("stt", "llm", "tts"):
-        built = [registry.get(kind, r.provider).create(r, ctx) for r in p.refs(kind)]  # type: ignore[arg-type]
-        out[kind] = built[0] if len(built) == 1 else adapters[kind](built)  # type: ignore[index]
+        built = [registry.get(kind, r.provider).create(r, ctx) for r in p.refs(kind)]
+        out[kind] = built[0] if len(built) == 1 else adapters[kind](built)
     return out
 
 
@@ -123,7 +123,7 @@ async def warm_up(p: Plan, registry: Registry, env: dict[str, str]) -> None:
     """
     ctx = BuildContext(env=env, language=p.language)
     tasks = [
-        registry.get(kind, p.refs(kind)[0].provider).warm_up(p.refs(kind)[0], ctx)  # type: ignore[arg-type]
+        registry.get(kind, p.refs(kind)[0].provider).warm_up(p.refs(kind)[0], ctx)
         for kind in ("stt", "llm", "tts")
     ]
     for kind, result in zip(

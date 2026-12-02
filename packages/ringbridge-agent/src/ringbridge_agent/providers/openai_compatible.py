@@ -90,6 +90,7 @@ class OpenAICompatible(ProviderFactory):
     # ---------------------------------------------------------------- build
 
     def create(self, ref: ProviderRef, ctx: BuildContext) -> Any:
+        from livekit.agents import NOT_GIVEN
         from livekit.plugins import openai
 
         client = self.client(ref, ctx)
@@ -98,7 +99,10 @@ class OpenAICompatible(ProviderFactory):
             if "max_completion_tokens" in ref.options:
                 kwargs["max_completion_tokens"] = int(ref.options["max_completion_tokens"])
             return openai.LLM(
-                model=self.model(ref), temperature=self.temperature(ref), client=client, **kwargs
+                model=self.model(ref),
+                temperature=NOT_GIVEN if (t := self.temperature(ref)) is None else t,
+                client=client,
+                **kwargs,
             )
         if self.kind == "stt":
             stt_kwargs: dict[str, Any] = {}

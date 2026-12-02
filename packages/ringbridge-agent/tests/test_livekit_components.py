@@ -80,7 +80,7 @@ def fake_ref(kind: str, **options: Any) -> Any:
     return cls(provider="fake", options=options)
 
 
-async def collect_llm(model: llm.LLM) -> str:
+async def collect_llm(model: llm.LLM[Any]) -> str:
     stream = model.chat(chat_ctx=llm.ChatContext.empty())
     parts = []
     async with stream:
