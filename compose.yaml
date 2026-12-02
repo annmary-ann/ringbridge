@@ -2,7 +2,7 @@
 #
 #   uv run poe up        # core stack: LiveKit, Redis, Postgres, S3 (SeaweedFS), Jaeger
 #   uv run poe up-sip    # core stack + LiveKit SIP (needs reachable SIP/RTP ports for real calls)
-#   uv run poe up-local  # core stack + free local models: Ollama (LLM) and Speaches (STT + TTS)
+#   uv run poe up-local  # core stack + free local models (Ollama, Speaches) + the agent worker
 #   uv run poe models    # download the default local models (once; a few GB)
 #
 # Host ports avoid other local stacks (5432, 5433, 5434, 16686-16687, 4317-4320) and can be
@@ -25,6 +25,8 @@ services:
   livekit:
     image: livekit/livekit-server:v1.13.11
     command: ["--config", "/etc/livekit.yaml"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway" # lets the agent (which shares this network) reach the host
     volumes:
       - ./deploy/compose/livekit.yaml:/etc/livekit.yaml:ro
     ports:
@@ -124,6 +126,32 @@ services:
       interval: 3s
       timeout: 5s
       retries: 60
+
+  agent:
+    # The Ringbridge agent worker on the free local models. The control plane runs on the host:
+    #   RINGBRIDGE_WORKER_TOKEN=dev-worker-token-change-me uv run poe serve-lan
+    build:
+      context: .
+      dockerfile: deploy/docker/agent.Dockerfile
+    profiles: ["local"]
+    # Share LiveKit's network: the dev LiveKit advertises 127.0.0.1 for media, which only works
+    # from inside its own network namespace (telephony spike, #5).
+    network_mode: "service:livekit"
+    environment:
+      LIVEKIT_URL: ws://127.0.0.1:7880
+      LIVEKIT_API_KEY: devkey
+      LIVEKIT_API_SECRET: devsecret-devsecret-devsecret-devsecret
+      RINGBRIDGE_SERVER_URL: ${RINGBRIDGE_AGENT_SERVER_URL:-http://host.docker.internal:8088}
+      RINGBRIDGE_WORKER_TOKEN: ${RINGBRIDGE_WORKER_TOKEN:-dev-worker-token-change-me}
+      RINGBRIDGE_OLLAMA_URL: http://ollama:11434
+      RINGBRIDGE_SPEECH_URL: http://speech:8000
+    depends_on:
+      livekit:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+      speech:
+        condition: service_healthy
 
 volumes:
   postgres-data:
