@@ -124,7 +124,6 @@ async def handle_call(ctx: JobContext, settings: WorkerSettings, registry: Regis
             log.warning("could not say the apology")
         end("provider_error", "failed")
 
-    @session.on("conversation_item_added")
     def _on_item(ev: Any) -> None:
         item = ev.item
         role = getattr(item, "role", None)
@@ -135,17 +134,20 @@ async def handle_call(ctx: JobContext, settings: WorkerSettings, registry: Regis
                 interrupted=bool(getattr(item, "interrupted", False)),
             )
 
-    @session.on("metrics_collected")
     def _on_metrics(ev: Any) -> None:
         for name, value in call.metric_points(ev.metrics):
             events.metric(name, value)
 
-    @session.on("error")
     def _on_error(ev: Any) -> None:
         err = getattr(ev, "error", None)
         log.warning("pipeline error", extra={"error": repr(err)})
         if not getattr(err, "recoverable", True):
             ending.append(asyncio.create_task(apologise_and_end()))
+
+    # session.on's decorator form is untyped, so the handlers are registered with plain calls.
+    session.on("conversation_item_added", _on_item)
+    session.on("metrics_collected", _on_metrics)
+    session.on("error", _on_error)
 
     @ctx.room.on("participant_disconnected")
     def _on_left(p: rtc.RemoteParticipant) -> None:
