@@ -89,7 +89,10 @@ def test_timeout_comes_from_the_current_node() -> None:
     data = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
     data["spec"]["graph"]["nodes"]["booking"]["silence_timeout_s"] = 8
     state = GraphState(AgentSpec.model_validate(data).spec.graph)
-    timeout = lambda: state.node.silence_timeout_s or DEFAULT_SILENCE_S  # noqa: E731 - mirrors runtime
+
+    def timeout() -> float:  # mirrors GraphRuntime.silence_timeout_s
+        return state.node.silence_timeout_s or DEFAULT_SILENCE_S
+
     assert timeout() == DEFAULT_SILENCE_S
     state.move("booking")
     assert timeout() == 8

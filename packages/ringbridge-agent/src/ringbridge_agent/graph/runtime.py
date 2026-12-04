@@ -34,6 +34,10 @@ HANDOFF_SAY = (
 )
 LIMIT_SAY = "I'm sorry, I'm not able to sort this out right now. Someone will call you back."
 SILENT_SAY = "I can't hear anything, so I'll end the call now. Please call back anytime."
+CONTINUE = (
+    "You have just moved to this step. Continue the conversation from where it is: "
+    "don't greet again and don't repeat questions already answered."
+)
 STILL_THERE = "The caller has gone quiet. Briefly ask if they are still there."
 
 _FORMATS = {
@@ -183,7 +187,7 @@ class GraphRuntime:
         session.interrupt()
         if moved := self.state.escape("max_turns"):
             self.hooks.transition(moved)
-            session.update_agent(self.agent_for(moved.to_node))
+            session.update_agent(self.agent_for(moved.to_node, chat_ctx=self.history(session)))
             return
         handle = session.say(LIMIT_SAY, allow_interruptions=False)
         await handle.wait_for_playout()
@@ -194,8 +198,17 @@ class GraphRuntime:
     def start_agent(self) -> NodeAgent:
         return self.agent_for(self.state.current, first=True)
 
-    def agent_for(self, node_id: str, *, first: bool = False) -> NodeAgent:
-        return NodeAgent(self, node_id, first=first)
+    def agent_for(
+        self, node_id: str, *, first: bool = False, chat_ctx: llm.ChatContext | None = None
+    ) -> NodeAgent:
+        return NodeAgent(self, node_id, first=first, chat_ctx=chat_ctx)
+
+    @staticmethod
+    def history(session: AgentSession[Any]) -> llm.ChatContext:
+        """The conversation so far, for the next node's agent. LiveKit starts a new agent with an
+        empty history unless it's handed over, and then the agent greets again and asks for
+        details the caller already gave. The old node's instructions are left out."""
+        return session.current_agent.chat_ctx.copy(exclude_instructions=True, exclude_handoff=True)
 
     def instructions(self, node_id: str) -> str:
         body = self.spec.spec
@@ -208,8 +221,9 @@ class GraphRuntime:
                 about = f" ({s.description})" if s.description else ""
                 wanted.append(f"- {name}: {s.type}, {need}{about}")
             parts.append(
-                "Collect these details and save them with record_details as soon as the caller "
-                "gives them. Ask for one thing at a time.\n" + "\n".join(wanted)
+                "Collect these details. Whenever the caller gives one, call record_details with it "
+                "before you reply. Then ask for the next missing one, one at a time.\n"
+                + "\n".join(wanted)
             )
         if self.state.slots:
             known = ", ".join(f"{k}={v}" for k, v in self.state.slots.items())
@@ -231,9 +245,9 @@ class GraphRuntime:
             )
         return "\n\n".join(parts)
 
-    def tools(self, node_id: str) -> list[llm.Tool]:
+    def tools(self, node_id: str) -> list[llm.Tool | llm.Toolset]:
         node = self.spec.spec.graph.nodes[node_id]
-        out: list[llm.Tool] = []
+        out: list[llm.Tool | llm.Toolset] = []
         if node.collect:
             out.append(self._record_tool(node))
         if node.transitions:
@@ -255,7 +269,7 @@ class GraphRuntime:
             },
         }
 
-        async def record_details(raw_arguments: dict[str, Any], context: RunContext) -> str:
+        async def record_details(raw_arguments: dict[str, Any], context: RunContext[Any]) -> str:
             saved, problems = [], []
             for name, value in raw_arguments.items():
                 result = self.state.record(name, value)
@@ -291,14 +305,14 @@ class GraphRuntime:
             },
         }
 
-        async def go_to(raw_arguments: dict[str, Any], context: RunContext) -> NodeAgent:
+        async def go_to(raw_arguments: dict[str, Any], context: RunContext[Any]) -> NodeAgent:
             result = self.state.move(
                 str(raw_arguments.get("step", "")), str(raw_arguments.get("reason", ""))
             )
             if isinstance(result, Refused):
                 raise ToolError(result.message)
             self.hooks.transition(result)
-            return self.agent_for(result.to_node)
+            return self.agent_for(result.to_node, chat_ctx=self.history(context.session))
 
         return function_tool(go_to, raw_schema=schema)
 
@@ -316,7 +330,7 @@ class GraphRuntime:
             },
         }
 
-        async def call_tool(raw_arguments: dict[str, Any], context: RunContext) -> str:
+        async def call_tool(raw_arguments: dict[str, Any], context: RunContext[Any]) -> str:
             call_id = self.hooks.tool_call(spec_name, raw_arguments)
             started = time.monotonic()
 
@@ -347,11 +361,19 @@ def _describe(spec_name: str) -> str:
 
 
 class NodeAgent(Agent):
-    def __init__(self, runtime: GraphRuntime, node_id: str, *, first: bool = False) -> None:
+    def __init__(
+        self,
+        runtime: GraphRuntime,
+        node_id: str,
+        *,
+        first: bool = False,
+        chat_ctx: llm.ChatContext | None = None,
+    ) -> None:
         super().__init__(
             instructions=runtime.instructions(node_id),
             tools=runtime.tools(node_id),
             id=node_id,
+            chat_ctx=chat_ctx,
         )
         self.runtime = runtime
         self.node_id = node_id
@@ -365,4 +387,6 @@ class NodeAgent(Agent):
             await handle.wait_for_playout()
             await self.runtime.end("handoff_requested")
         elif not self.first:
-            self.session.generate_reply()  # carry on after the handoff without waiting
+            # Carry on after the handoff without waiting for the caller, and without greeting
+            # again: this agent has the conversation so far.
+            self.session.generate_reply(instructions=CONTINUE)

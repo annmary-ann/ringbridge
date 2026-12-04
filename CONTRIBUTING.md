@@ -32,7 +32,14 @@ uv run ringbridge --version
 
 Layout: one uv workspace, one package per folder in `packages/` (`ringbridge-core`, `-agent`, `-server`, `-connectors`, `-sim`, `-cli`), each with `src/` and `tests/`. See [ADR-0004](docs/adr/0004-python-uv-monorepo.md).
 
-**Windows with Smart App Control:** it can block the `.exe` shims uv creates (`poe.exe`, `mypy`). Run tasks as `uv run python -m poethepoet <task>`, and type-check in Linux with `uv run python -m poethepoet typecheck-docker`. It can also block compiled parts of packages: if coverage fails with "Can't support concurrency=greenlet with PyTracer", run `uv run python -m pytest --no-cov` (CI measures coverage on Linux). Tests that need PyAV (LiveKit audio) skip themselves where it can't load.
+**Windows with Smart App Control:** it can block executables and compiled modules that uv installs, and its verdicts change over time: from the `.exe` shims (`poe.exe`, `mypy`) up to the virtualenv's own `python.exe`. When that happens, run everything in Linux instead, on the dev stack's network:
+
+```sh
+bash scripts/check-in-docker.sh                     # lint, mypy and all tests, like CI
+bash scripts/check-in-docker.sh pytest -k graph     # any command in the same environment
+```
+
+The agent worker already runs in Docker (`uv run poe up-local`). If only some compiled parts are blocked, `uv run python -m poethepoet <task>` and `pytest --no-cov` may still work natively.
 
 Start the local Docker stack (LiveKit, Redis, Postgres, S3, Jaeger) with `uv run poe up` and check it with `uv run poe smoke`. Details and ports: [docs/dev-stack.md](docs/dev-stack.md).
 

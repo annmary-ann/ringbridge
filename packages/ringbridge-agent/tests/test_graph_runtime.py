@@ -64,7 +64,7 @@ class _Scripted(llm.LLMStream):
     _llm: ScriptedLLM
 
     async def _run(self) -> None:
-        self._llm.tools_seen.append({t.id for t in self._tools})  # type: ignore[union-attr]
+        self._llm.tools_seen.append({t.id for t in self._tools})
         rid = uuid.uuid4().hex
         last_user = next(
             (i for i in reversed(self._chat_ctx.items) if i.type == "message" and i.role == "user"),
@@ -215,8 +215,8 @@ def test_instructions_describe_the_step() -> None:
 
 def test_record_details_schema_is_typed_from_the_slots() -> None:
     runtime = GraphRuntime(example())
-    tools = {t.id: t for t in runtime.tools("booking")}  # type: ignore[union-attr]
-    schema = tools["record_details"].info.raw_schema["parameters"]  # type: ignore[union-attr]
+    tools: dict[str, Any] = {t.id: t for t in runtime.tools("booking")}
+    schema = tools["record_details"].info.raw_schema["parameters"]
     assert schema["properties"]["reason"]["enum"] == [
         "cleaning",
         "pain",
@@ -225,7 +225,7 @@ def test_record_details_schema_is_typed_from_the_slots() -> None:
         "other",
     ]
     assert "country code" in schema["properties"]["phone"]["description"]
-    go_to = tools["go_to"].info.raw_schema["parameters"]  # type: ignore[union-attr]
+    go_to = tools["go_to"].info.raw_schema["parameters"]
     assert go_to["properties"]["step"]["enum"] == ["wrap_up", "handoff"]
 
 
