@@ -11,5 +11,11 @@ redis:
   address: redis:6379
 keys:
   devkey: devsecret-devsecret-devsecret-devsecret
+# Tell the control plane when rooms finish and callers leave, so calls get closed even if the
+# agent worker can't report it (#76). Works whether the server runs on the host or in Docker.
+webhook:
+  api_key: devkey
+  urls:
+    - http://host.docker.internal:8088/internal/livekit/webhook
 logging:
   level: info
