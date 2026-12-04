@@ -25,6 +25,14 @@ class FakeSTT(stt.STT[Any]):
         super().__init__(capabilities=stt.STTCapabilities(streaming=False, interim_results=False))
         self._text, self._fail, self._language = text, fail, language
 
+    @property
+    def model(self) -> str:
+        return "fake"
+
+    @property
+    def provider(self) -> str:
+        return "ringbridge-fake"
+
     async def _recognize_impl(
         self,
         buffer: AudioBuffer,  # noqa: ARG002 - LiveKit's signature; a fake ignores the audio
@@ -44,6 +52,14 @@ class FakeLLM(llm.LLM[Any]):
     def __init__(self, *, reply: str, fail: bool, delay_s: float) -> None:
         super().__init__()
         self.reply, self.fail, self.delay_s = reply, fail, delay_s
+
+    @property
+    def model(self) -> str:
+        return "fake"
+
+    @property
+    def provider(self) -> str:
+        return "ringbridge-fake"
 
     def chat(
         self,
@@ -83,6 +99,14 @@ class FakeTTS(tts.TTS[Any]):
             num_channels=1,
         )
         self.fail = fail
+
+    @property
+    def model(self) -> str:
+        return "fake"
+
+    @property
+    def provider(self) -> str:
+        return "ringbridge-fake"
 
     def synthesize(
         self, text: str, *, conn_options: APIConnectOptions = DEFAULT_API_CONNECT_OPTIONS

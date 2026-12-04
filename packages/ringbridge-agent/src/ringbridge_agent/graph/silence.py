@@ -9,7 +9,6 @@ there?"; a second one in a row ends the call politely.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from collections.abc import Awaitable, Callable
 
 DEFAULT_SILENCE_S = 15.0
@@ -51,11 +50,16 @@ class SilenceWatch:
         self._timer = None
 
     async def _wait(self) -> None:
-        with contextlib.suppress(asyncio.CancelledError):
+        try:
             await asyncio.sleep(self._timeout_s())
-            if self.reprompted:
-                self.stop()
-                await self._give_up()
-            else:
-                self.reprompted = True
-                await self._reprompt()
+        except asyncio.CancelledError:
+            return  # the caller spoke, or the agent started listening again
+        # Fired: from here on nothing may cancel this task, or a caller talking over the
+        # goodbye would cancel the hang-up that follows it.
+        self._timer = None
+        if self.reprompted:
+            self.stop()
+            await self._give_up()
+        else:
+            self.reprompted = True
+            await self._reprompt()

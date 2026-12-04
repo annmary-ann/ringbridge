@@ -416,6 +416,10 @@ def show_call(
         except ApiError as e:
             fail(str(e))
     lines = [f"{call['direction']} {call['status']} ({call['end_reason'] or 'in progress'})"]
+    if call.get("trace_id"):
+        lines.append(
+            f"trace {call['trace_id']} (dev stack: http://localhost:16688/trace/{call['trace_id']})"
+        )
     for line in transcript["lines"]:
         secs = (line["offset_ms"] or 0) // 1000
         lines.append(

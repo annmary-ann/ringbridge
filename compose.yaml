@@ -145,6 +145,11 @@ services:
       RINGBRIDGE_WORKER_TOKEN: ${RINGBRIDGE_WORKER_TOKEN:-dev-worker-token-change-me}
       RINGBRIDGE_OLLAMA_URL: http://ollama:11434
       RINGBRIDGE_SPEECH_URL: http://speech:8000
+      # One trace per call in Jaeger (http://localhost:16688). Add RINGBRIDGE_TRACE_CONTENT=true
+      # to see what was said in traces; it's off because calls carry personal data.
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      OTEL_SERVICE_NAME: ringbridge-agent
+      RINGBRIDGE_TRACE_CONTENT: ${RINGBRIDGE_TRACE_CONTENT:-false}
     depends_on:
       livekit:
         condition: service_healthy

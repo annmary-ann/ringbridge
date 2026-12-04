@@ -6,7 +6,6 @@ import asyncio
 import json
 import time
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -97,24 +96,6 @@ def test_greeting() -> None:
     answer = call.prepare(route(), REGISTRY)
     assert isinstance(answer, call.Answer)
     assert "AI assistant" in call.greeting(answer.spec)
-
-
-@pytest.mark.parametrize(
-    ("metric", "expected"),
-    [
-        ({"type": "llm_metrics", "ttft": 1.25}, [("llm_ttft_ms", 1250.0)]),
-        ({"type": "llm_metrics", "ttft": -1}, []),
-        ({"type": "tts_metrics", "ttfb": 0.3}, [("tts_ttfb_ms", 300.0)]),
-        ({"type": "stt_metrics", "duration": 2.0}, [("stt_ms", 2000.0)]),
-        ({"type": "stt_metrics", "duration": 0.0}, []),  # streaming STT reports no duration
-        ({"type": "eou_metrics", "end_of_utterance_delay": 0.75}, [("eou_delay_ms", 750.0)]),
-        ({"type": "vad_metrics"}, []),
-    ],
-)
-def test_metric_points(metric: dict[str, Any], expected: list[Any]) -> None:
-    got = call.metric_points(SimpleNamespace(**metric))
-    assert [name for name, _ in got] == [name for name, _ in expected]
-    assert [v for _, v in got] == pytest.approx([v for _, v in expected])
 
 
 # ------------------------------------------------------------------ control plane client

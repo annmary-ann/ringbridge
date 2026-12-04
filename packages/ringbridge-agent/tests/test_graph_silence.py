@@ -96,3 +96,26 @@ def test_timeout_comes_from_the_current_node() -> None:
     assert timeout() == DEFAULT_SILENCE_S
     state.move("booking")
     assert timeout() == 8
+
+
+@pytest.mark.anyio
+async def test_caller_talking_over_the_goodbye_does_not_cancel_the_hang_up() -> None:
+    """Found in a real call: the caller kept talking while the agent said goodbye, which
+    cancelled the timer task in the middle of its goodbye, so the call never hung up."""
+    ended: list[str] = []
+    w: SilenceWatch
+
+    async def give_up() -> None:
+        w.caller_spoke()  # the caller talks while the goodbye plays
+        await asyncio.sleep(0.02)
+        ended.append("hung up")
+
+    async def reprompt() -> None:
+        pass
+
+    w = SilenceWatch(lambda: 0.01, reprompt, give_up)
+    w.agent_listening()
+    await settle(0.05)  # first silence: reprompt
+    w.agent_listening()
+    await settle(0.1)  # second silence: goodbye, talked over, and still hangs up
+    assert ended == ["hung up"]

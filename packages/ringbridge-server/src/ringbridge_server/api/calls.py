@@ -340,6 +340,7 @@ async def ingest_events(
             call.started_at = call.started_at or e.occurred_at
             call.from_number = call.from_number or e.from_number
             call.to_number = call.to_number or e.to_number
+            call.trace_id = call.trace_id or e.trace_id
         elif isinstance(e, CallEnded) and call.ended_at is None:
             call.status = e.status
             call.ended_at = e.occurred_at
