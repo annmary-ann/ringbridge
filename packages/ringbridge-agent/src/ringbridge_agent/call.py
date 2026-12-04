@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
 
 from pydantic import ValidationError
 
@@ -86,17 +85,3 @@ def prepare(route: Route, registry: Registry) -> Answer | Reject:
 def greeting(spec: AgentSpec) -> str:
     """The disclosure greeting. The validator makes sure there is one unless explicitly waived."""
     return spec.spec.disclosures.greeting.strip()
-
-
-def metric_points(m: Any) -> list[tuple[str, float]]:
-    """LiveKit Agents metrics worth keeping per call, in milliseconds."""
-    kind = getattr(m, "type", "")
-    if kind == "llm_metrics" and getattr(m, "ttft", -1) >= 0:
-        return [("llm_ttft_ms", float(m.ttft) * 1000)]
-    if kind == "tts_metrics":
-        return [("tts_ttfb_ms", float(getattr(m, "ttfb", 0)) * 1000)]
-    if kind == "stt_metrics" and getattr(m, "duration", 0) > 0:
-        return [("stt_ms", float(m.duration) * 1000)]
-    if kind == "eou_metrics":
-        return [("eou_delay_ms", float(getattr(m, "end_of_utterance_delay", 0)) * 1000)]
-    return []

@@ -65,8 +65,14 @@ class EventReporter:
         seq = next(self._seq)
         return {"event_id": f"w{seq}", "seq": seq, "occurred_at": datetime.now(UTC)}
 
-    def call_started(self, from_number: str | None, to_number: str | None) -> None:
-        self._add(CallStarted(**self._common(), from_number=from_number, to_number=to_number))
+    def call_started(
+        self, from_number: str | None, to_number: str | None, *, trace_id: str | None = None
+    ) -> None:
+        self._add(
+            CallStarted(
+                **self._common(), from_number=from_number, to_number=to_number, trace_id=trace_id
+            )
+        )
 
     def turn(
         self, speaker: Speaker, text: str, *, interrupted: bool = False, node: str | None = None

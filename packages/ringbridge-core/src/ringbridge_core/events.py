@@ -33,6 +33,9 @@ class CallStarted(_Event):
     type: Literal["call.started"] = "call.started"
     from_number: str | None = Field(default=None, max_length=32)
     to_number: str | None = Field(default=None, max_length=32)
+    trace_id: str | None = Field(
+        default=None, pattern=r"^[0-9a-f]{32}$", description="OpenTelemetry trace of the call"
+    )
 
 
 class Turn(_Event):

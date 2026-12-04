@@ -2898,6 +2898,8 @@ dependencies = [
     { name = "httpx" },
     { name = "jsonschema" },
     { name = "livekit-agents", extra = ["openai", "silero"] },
+    { name = "opentelemetry-exporter-otlp-proto-http" },
+    { name = "opentelemetry-sdk" },
     { name = "ringbridge-core" },
 ]
 
@@ -2906,6 +2908,8 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "jsonschema", specifier = ">=4.23" },
     { name = "livekit-agents", extras = ["openai", "silero"], specifier = "==1.9.0" },
+    { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.29" },
+    { name = "opentelemetry-sdk", specifier = ">=1.29" },
     { name = "ringbridge-core", editable = "packages/ringbridge-core" },
 ]
 
