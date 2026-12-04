@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from ringbridge_server import __version__
-from ringbridge_server.api import agents, calls, internal_auth, telephony
+from ringbridge_server.api import agents, calls, internal_auth, livekit_webhooks, telephony
 from ringbridge_server.db import make_engine, make_sessionmaker
 from ringbridge_server.migrate import head_revision
 from ringbridge_server.settings import Settings, get_settings
@@ -58,6 +58,7 @@ def create_app(settings: Settings | None = None, *, sip: SipControl | None = Non
     app.include_router(telephony.trunks)
     app.include_router(telephony.numbers)
     app.include_router(internal_auth.router)
+    app.include_router(livekit_webhooks.router)
 
     @app.get("/healthz", tags=["ops"], summary="Liveness: the process is up")
     async def healthz() -> dict[str, str]:

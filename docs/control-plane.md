@@ -101,6 +101,17 @@ Retrying is always safe. Events already stored are skipped by `event_id` and lis
 only the first time, so a replayed batch never reopens a finished call. Batches may arrive out
 of order; `seq` decides the order when reading.
 
+**LiveKit webhooks close calls too.** The worker reports `call.ended` when the caller hangs up,
+but a worker can crash or lose its connection. LiveKit posts room events to
+`POST /internal/livekit/webhook`, signed with the LiveKit API key and secret, and the server
+checks the signature. A call still open when its room finishes (`room_finished`), or when its SIP
+caller leaves (`participant_left`), is closed: `completed` if it was answered, `canceled` if not,
+with the reason `room_finished` or `caller_left`. A `call.ended` event is added to the call's
+history. If the worker already ended the call, the webhook changes nothing; a late `call.ended`
+from the worker doesn't change a call the webhook closed. The dev stack's LiveKit is configured
+to post there (`deploy/compose/livekit.yaml`); in production, add the same `webhook:` block with
+your server's URL.
+
 **Reading** (`/v1/calls`):
 
 - `GET /v1/calls`: newest first, `?status=` to filter.
