@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
@@ -24,7 +25,7 @@ from ringbridge_core.events import (
     render_transcript,
 )
 from ringbridge_server import routing
-from ringbridge_server.api.deps import ProjectDep, SessionDep
+from ringbridge_server.api.deps import ProjectDep, SessionDep, SipDep
 from ringbridge_server.api.internal_auth import require_worker
 from ringbridge_server.models import (
     DEFAULT_PROJECT_ID,
@@ -32,6 +33,7 @@ from ringbridge_server.models import (
     AgentVersion,
     Call,
     PhoneNumber,
+    SipTrunk,
 )
 from ringbridge_server.models import CallEvent as CallEventRow
 
@@ -131,6 +133,15 @@ class InboundRoute(BaseModel):
     )
     agent: RoutedAgent | None
     caller: Caller
+
+
+class TestCall(BaseModel):
+    """`ringbridge call test`: one of your numbers calls `to`, and its agent does the talking."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    to: str = Field(min_length=3, max_length=64, description="Phone number or SIP user to call")
+    from_number: str = Field(min_length=3, max_length=32, description="Your Ringbridge number")
 
 
 # ------------------------------------------------------------------ routers
@@ -248,6 +259,16 @@ async def route_inbound(body: InboundCall, response: Response, session: SessionD
     return await _decision(session, stored)
 
 
+@internal.get("/{call_id}/route", responses={404: {"description": "Call not found"}})
+async def route_existing(call_id: uuid.UUID, session: SessionDep) -> InboundRoute:
+    """The decision for a call the control plane created itself (outbound): which agent version
+    talks. The worker asks this instead of /inbound when its dispatch carries a call id."""
+    call = await session.get(Call, call_id)
+    if call is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "call not found")
+    return await _decision(session, call)
+
+
 async def _decision(session: SessionDep, call: Call) -> InboundRoute:
     caller = Caller(number=call.from_number)
     version = (
@@ -330,6 +351,64 @@ async def ingest_events(
 
 
 # ------------------------------------------------------------------ public routes
+
+
+@public.post(
+    "/test",
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        404: {"description": "Number not registered"},
+        409: {"description": "The number can't place calls"},
+        502: {"description": "LiveKit could not place the call"},
+    },
+)
+async def place_test_call(
+    body: TestCall, session: SessionDep, project_id: ProjectDep, sip: SipDep
+) -> CallOut:
+    """Call `to` from one of your numbers; its agent talks. Returns at once: follow the call with
+    GET /v1/calls/{id}. The number's trunk must allow outbound calls (direction `outbound` or
+    `both`, with a `sip_address`)."""
+    number = await routing.find_number(session, body.from_number)
+    if number is None or number.project_id != project_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"{body.from_number} is not registered")
+    route = await routing.resolve(session, number)
+    if route.reject is not None or route.version is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"{number.e164} has no agent to talk: {route.reject}"
+        )
+    trunk = await session.get(SipTrunk, number.sip_trunk_id) if number.sip_trunk_id else None
+    if trunk is None or not trunk.livekit_outbound_trunk_id:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"{number.e164}'s trunk can't place calls: give it direction 'outbound' or 'both' "
+            "and a sip_address",
+        )
+    call = Call(
+        project_id=project_id,
+        direction="outbound",
+        status="queued",
+        livekit_room=f"call-out-{uuid.uuid4().hex[:12]}",
+        phone_number_id=number.id,
+        agent_version_id=route.version.id,
+        from_number=number.e164,
+        to_number=body.to,
+    )
+    session.add(call)
+    await session.flush()
+    metadata = json.dumps({"call_id": str(call.id), "direction": "outbound"})
+    try:
+        await sip.dial(call.livekit_room or "", trunk.livekit_outbound_trunk_id, body.to, metadata)
+    except Exception as e:
+        call.status, call.end_reason = "failed", "dial_failed"
+        call.started_at = call.ended_at = datetime.now(UTC)
+        await session.commit()
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, f"LiveKit could not place the call: {e}"
+        ) from e
+    call.status = "ringing"
+    await session.flush()
+    await session.refresh(call)
+    return CallOut.model_validate(call)
 
 
 @public.get("")

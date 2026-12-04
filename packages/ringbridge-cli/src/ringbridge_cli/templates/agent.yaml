@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/annmary-ann/ringbridge/main/docs/schema/agent-v1alpha1.json
+# Created by `ringbridge init`. Reference: docs/agent-spec.md. Check it: ringbridge agent validate agent.yaml
+apiVersion: ringbridge.dev/v1alpha1
+kind: Agent
+metadata:
+  name: {name}
+  description: A front desk that answers questions and takes messages.
+
+spec:
+  language:
+    default: en-IN
+
+  # Free local models from `uv run poe up-local` (docs/providers.md).
+  voice:
+    stt: {{ provider: speaches, model: Systran/faster-whisper-base }}
+    llm: {{ provider: ollama, model: "qwen2.5:3b", temperature: 0.3 }}
+    tts: {{ provider: speaches, model: speaches-ai/piper-en_US-amy-low, voice: amy }}
+
+  persona: |
+    You are the front desk assistant at {business}.
+    Be warm and brief: never more than two sentences at a time.
+
+  disclosures:
+    greeting: >-
+      Hi, this is {business}'s AI assistant. This call is recorded so we can serve you
+      better. How can I help?
+
+  business:
+    timezone: Asia/Kolkata
+    hours:
+      mon-fri: "09:00-18:00"
+      sat-sun: closed
+
+  graph:
+    start: triage
+    nodes:
+      triage:
+        goal: Find out why they are calling and answer simple questions.
+        transitions:
+          - {{ to: take_message, when: they want someone to call them back }}
+          - {{ to: wrap_up, when: their question is answered }}
+
+      take_message:
+        goal: Take a message for the team.
+        collect:
+          name: {{ type: string }}
+          message: {{ type: string, description: What they want the team to know. }}
+          phone: {{ type: phone, required: false, description: Only if caller ID is hidden. }}
+        transitions:
+          - {{ to: wrap_up, when: the message is taken }}
+
+      wrap_up:
+        goal: Confirm what happens next and end the call politely.
+        tools: [call.end]

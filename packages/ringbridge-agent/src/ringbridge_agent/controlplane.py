@@ -83,6 +83,12 @@ class ControlPlane:
         r.raise_for_status()
         return Route.from_json(r.json())
 
+    async def route_existing(self, call_id: str) -> Route:
+        """The decision for a call the control plane placed itself (outbound)."""
+        r = await self._http.get(f"/internal/calls/{call_id}/route", headers=await self._auth())
+        r.raise_for_status()
+        return Route.from_json(r.json())
+
     async def send_events(self, call_id: str, events: list[dict[str, Any]]) -> dict[str, Any]:
         r = await self._http.post(
             f"/internal/calls/{call_id}/events", json={"events": events}, headers=await self._auth()

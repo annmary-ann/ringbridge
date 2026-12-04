@@ -4,7 +4,7 @@ LiveKit keeps trunks and dispatch rules in Redis. When Redis loses them (the dev
 persist it; production Redis can be flushed or replaced), calls stop routing until someone
 re-syncs. The reconciler fixes that at server start and every few minutes:
 
-1. every inbound trunk is synced, which recreates whatever LiveKit lost;
+1. every trunk is synced (inbound and outbound), which recreates whatever LiveKit lost;
 2. trunks and dispatch rules that Ringbridge created (`ringbridge_trunk_id` in their metadata)
    but that aren't the current ones in the database are deleted. Anything else in LiveKit is
    never touched.
@@ -49,21 +49,17 @@ async def reconcile(maker: async_sessionmaker[AsyncSession], sip: SipControl) ->
         if not await session.scalar(text("SELECT pg_try_advisory_xact_lock(:id)"), {"id": LOCK_ID}):
             return Report(ran=False)  # another instance is reconciling right now
         report = Report()
-        trunks = list(
-            await session.scalars(
-                select(SipTrunk).where(SipTrunk.direction != "outbound").with_for_update()
-            )
-        )
+        trunks = list(await session.scalars(select(SipTrunk).with_for_update()))
         for trunk in trunks:
             report.trunks += 1
-            before = (trunk.livekit_trunk_id, trunk.livekit_dispatch_rule_id)
+            before = _ids(trunk)
             await routing.sync_trunk(session, sip, trunk)
             if trunk.sync_status == "error":
                 report.errors.append(f"{trunk.name}: {trunk.sync_error}")
-            elif before != (trunk.livekit_trunk_id, trunk.livekit_dispatch_rule_id):
+            elif before != _ids(trunk):
                 report.recreated.append(trunk.name)
 
-        current = {i for t in trunks for i in (t.livekit_trunk_id, t.livekit_dispatch_rule_id) if i}
+        current = {i for t in trunks for i in _ids(t) if i}
         try:
             managed = await sip.list_managed()
         except Exception as e:  # LiveKit down: nothing more to do this round
@@ -91,6 +87,10 @@ async def reconcile(maker: async_sessionmaker[AsyncSession], sip: SipControl) ->
         },
     )
     return report
+
+
+def _ids(trunk: SipTrunk) -> tuple[str | None, str | None, str | None]:
+    return (trunk.livekit_trunk_id, trunk.livekit_dispatch_rule_id, trunk.livekit_outbound_trunk_id)
 
 
 async def run_forever(

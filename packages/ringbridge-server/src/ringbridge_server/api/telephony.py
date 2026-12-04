@@ -97,7 +97,8 @@ class TrunkOut(BaseModel):
     numbers: list[str] = Field(default_factory=list)
     livekit_trunk_id: str | None
     livekit_dispatch_rule_id: str | None
-    sync_status: str = Field(description="pending, synced, error or not_applicable (outbound)")
+    livekit_outbound_trunk_id: str | None
+    sync_status: str = Field(description="pending, synced or error")
     sync_error: str | None
     synced_at: datetime | None
     created_at: datetime
