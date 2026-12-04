@@ -65,7 +65,12 @@ def anyio_backend() -> str:
 
 @pytest.fixture
 def settings(database_url: str) -> Settings:
-    return Settings(database_url=database_url, log_json=False, worker_token=SecretStr(WORKER_TOKEN))
+    return Settings(
+        database_url=database_url,
+        log_json=False,
+        worker_token=SecretStr(WORKER_TOKEN),
+        sip_reconcile_interval_s=0,  # tests call reconcile themselves
+    )
 
 
 async def _truncate(engine: AsyncEngine) -> None:

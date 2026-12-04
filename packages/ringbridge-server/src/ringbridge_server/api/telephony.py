@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -21,7 +21,7 @@ from pydantic import (
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from ringbridge_server import routing
+from ringbridge_server import reconcile, routing
 from ringbridge_server.api.deps import ProjectDep, SessionDep, SipDep
 from ringbridge_server.models import E164_PATTERN, Agent, AgentVersion, PhoneNumber, SipTrunk
 
@@ -30,7 +30,8 @@ numbers = APIRouter(prefix="/v1/phone-numbers", tags=["telephony"])
 
 OPEN_TRUNK_WARNING = (
     "open trunk: anyone who can reach the SIP port can call it; "
-    "set allowed_addresses or auth_username/auth_password"
+    "set allowed_addresses or auth_username/auth_password. "
+    "LiveKit refuses such a trunk until it has at least one number"
 )
 
 
@@ -308,6 +309,28 @@ async def update_trunk(
     await session.flush()
     await session.refresh(trunk)
     return await _trunk_out(session, trunk)
+
+
+class ReconcileOut(BaseModel):
+    ran: bool = Field(description="False if another server instance was reconciling")
+    trunks: int
+    recreated: list[str] = Field(description="Trunks LiveKit had lost and that were recreated")
+    orphans_removed: int
+    errors: list[str]
+
+
+@trunks.post("/reconcile")
+async def reconcile_all(request: Request, sip: SipDep) -> ReconcileOut:
+    """Make LiveKit match the database now (the server also does this at start and every
+    RINGBRIDGE_SIP_RECONCILE_INTERVAL_S)."""
+    report = await reconcile.reconcile(request.app.state.sessionmaker, sip)
+    return ReconcileOut(
+        ran=report.ran,
+        trunks=report.trunks,
+        recreated=report.recreated,
+        orphans_removed=report.orphans_removed,
+        errors=report.errors,
+    )
 
 
 @trunks.post("/{trunk_id}/sync", responses={404: {"description": "Not found"}})

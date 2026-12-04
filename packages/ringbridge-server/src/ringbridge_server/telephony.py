@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Literal, Protocol
 
 from livekit import api
 
@@ -35,6 +35,15 @@ class TrunkSpec:
     livekit_dispatch_rule_id: str | None = None
 
 
+@dataclass(frozen=True)
+class Managed:
+    """A LiveKit trunk or dispatch rule that Ringbridge created (its metadata says so)."""
+
+    kind: Literal["trunk", "rule"]
+    livekit_id: str
+    ringbridge_trunk_id: str
+
+
 class SipControl(Protocol):
     async def ensure_trunk(self, trunk: TrunkSpec) -> str:
         """Create or update the LiveKit inbound trunk; returns its id. Idempotent."""
@@ -48,12 +57,30 @@ class SipControl(Protocol):
         """Delete both from LiveKit. Missing ones are not an error."""
         ...
 
+    async def list_managed(self) -> list[Managed]:
+        """Every trunk and dispatch rule in LiveKit that Ringbridge created."""
+        ...
+
+    async def delete_managed(self, item: Managed) -> None:
+        """Delete one; already gone is not an error."""
+        ...
+
     async def aclose(self) -> None: ...
 
 
 def _labels(trunk: TrunkSpec) -> tuple[str, str]:
     """Metadata and name that mark LiveKit objects as Ringbridge-managed."""
     return json.dumps({"ringbridge_trunk_id": str(trunk.id)}), f"ringbridge:{trunk.name}"
+
+
+def _owner(metadata: str) -> str | None:
+    """The Ringbridge trunk id in a LiveKit object's metadata, if Ringbridge created it."""
+    try:
+        data = json.loads(metadata or "{}")
+    except json.JSONDecodeError:
+        return None
+    owner = data.get("ringbridge_trunk_id") if isinstance(data, dict) else None
+    return str(owner) if owner else None
 
 
 def _replace(current: list[str], wanted: list[str]) -> api.ListUpdate | None:
@@ -175,6 +202,28 @@ class LiveKitSip:
         except api.ServerError as e:
             if e.code != _NOT_FOUND:
                 raise
+
+    async def list_managed(self) -> list[Managed]:
+        sip = self._lk().sip
+        trunks = await sip.list_inbound_trunk(api.ListSIPInboundTrunkRequest())
+        rules = await sip.list_dispatch_rule(api.ListSIPDispatchRuleRequest())
+        out = [
+            Managed("trunk", t.sip_trunk_id, owner)
+            for t in trunks.items
+            if (owner := _owner(t.metadata))
+        ]
+        out += [
+            Managed("rule", r.sip_dispatch_rule_id, owner)
+            for r in rules.items
+            if (owner := _owner(r.metadata))
+        ]
+        return out
+
+    async def delete_managed(self, item: Managed) -> None:
+        if item.kind == "rule":
+            await self.remove_inbound(None, item.livekit_id)
+        else:
+            await self.remove_inbound(item.livekit_id, None)
 
     async def aclose(self) -> None:
         if self._api is not None:

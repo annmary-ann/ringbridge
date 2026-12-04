@@ -16,7 +16,7 @@ import pytest
 from livekit import api
 
 from ringbridge_server.settings import Settings
-from ringbridge_server.telephony import ROOM_PREFIX, LiveKitSip, TrunkSpec
+from ringbridge_server.telephony import ROOM_PREFIX, LiveKitSip, Managed, TrunkSpec
 
 pytestmark = [pytest.mark.anyio, pytest.mark.livekit]
 
@@ -108,3 +108,37 @@ async def test_trunk_and_dispatch_rule_lifecycle(livekit: LiveKitSip) -> None:
         api.ListSIPInboundTrunkRequest(trunk_ids=[trunk_id])
     )
     assert list(gone.items) == []
+
+
+async def test_only_ringbridge_objects_are_listed_as_managed(livekit: LiveKitSip) -> None:
+    """The reconciler deletes managed leftovers, so foreign trunks must never be listed."""
+    sip = livekit._lk().sip
+    foreign = await sip.create_inbound_trunk(
+        api.CreateSIPInboundTrunkRequest(
+            trunk=api.SIPInboundTrunkInfo(
+                name="not-ours", numbers=[f"+9155502{secrets.randbelow(10**5):05d}"]
+            )
+        )
+    )
+    spec = TrunkSpec(
+        id=uuid.uuid4(),
+        name=f"ours-{uuid.uuid4().hex[:6]}",
+        numbers=[],
+        allowed_addresses=["203.0.113.0/24"],  # LiveKit refuses a trunk open to anyone
+    )
+    ours = await livekit.ensure_trunk(spec)
+    rule = await livekit.ensure_dispatch(spec, ours)
+    try:
+        managed = {
+            (m.kind, m.livekit_id): m.ringbridge_trunk_id for m in await livekit.list_managed()
+        }
+        assert managed[("trunk", ours)] == str(spec.id)
+        assert managed[("rule", rule)] == str(spec.id)
+        assert ("trunk", foreign.sip_trunk_id) not in managed
+        for kind, livekit_id in (("rule", rule), ("trunk", ours)):
+            await livekit.delete_managed(Managed(kind, livekit_id, str(spec.id)))  # type: ignore[arg-type]
+        left = {m.livekit_id for m in await livekit.list_managed()}
+        assert ours not in left
+        assert rule not in left
+    finally:
+        await livekit.remove_inbound(foreign.sip_trunk_id, None)
