@@ -14,7 +14,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "httpx>=0.28",
+    "httpx>=0.29.0",
     "jsonschema>=4.23",
     "livekit-agents[openai,silero]==1.9.0",
     "ringbridge-core",
