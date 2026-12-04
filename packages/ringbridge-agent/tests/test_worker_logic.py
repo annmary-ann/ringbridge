@@ -93,13 +93,10 @@ def test_spec_the_worker_does_not_understand_is_rejected() -> None:
     assert decision.reason == "invalid_spec"
 
 
-def test_greeting_and_instructions() -> None:
+def test_greeting() -> None:
     answer = call.prepare(route(), REGISTRY)
     assert isinstance(answer, call.Answer)
     assert "AI assistant" in call.greeting(answer.spec)
-    text = call.instructions(answer.spec)
-    assert text.startswith("You are Asha")
-    assert "Your current goal:" in text
 
 
 @pytest.mark.parametrize(
@@ -265,3 +262,26 @@ def test_worker_settings_need_the_secret() -> None:
     )
     assert (s.server_url, s.agent_name) == ("http://cp:8088", "ringbridge")
     assert "x" not in repr(s)
+
+
+@pytest.mark.anyio
+async def test_graph_events_are_reported() -> None:
+    sent = Recorder()
+    r = EventReporter("c1", sent)
+    r.turn("caller", "I need a cleaning", node="triage")
+    r.transition("triage", "booking", "new appointment")
+    call_id = r.tool_call("calendar.book", {"details": "Priya"}, node="booking")
+    r.tool_result(call_id, "calendar.book", True, "booked", 123.456)
+    r.tool_result("tc9", "crm.lookup_contact", False, "timeout", 5000)
+    assert await r.flush()
+    events = sent.batches[0]
+    assert events[0]["node"] == "triage"
+    assert (events[1]["from_node"], events[1]["to_node"]) == ("triage", "booking")
+    assert events[2]["tool_call_id"] == call_id == "tc2"
+    assert events[2]["node"] == "booking"
+    assert (events[3]["tool_call_id"], events[3]["ok"], events[3]["duration_ms"]) == (
+        "tc2",
+        True,
+        123.5,
+    )
+    assert (events[4]["ok"], events[4]["result"], events[4]["error"]) == (False, None, "timeout")

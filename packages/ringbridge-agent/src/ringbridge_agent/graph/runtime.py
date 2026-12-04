@@ -1,0 +1,392 @@
+# ruff: noqa: ARG001, ARG002 - tool and hook signatures are fixed by LiveKit Agents and our protocols
+"""Run a conversation graph on LiveKit Agents: one Agent per node, handoffs as transitions.
+
+Each node's agent sees only its own tools:
+
+- `record_details`: the node's slots, typed from the spec (enum values, numbers, ...);
+- `go_to`: the node's transitions. The engine refuses a move while required slots are
+  missing, and the refusal goes back to the LLM as a tool error it can act on;
+- the node's spec tools (calendar, CRM, ...), through a ToolBackend. Connectors arrive with
+  #18-#22; until then the backend says the tool isn't connected.
+
+`call.end` ends the call. Entering an `action: transfer` node hands off to a person; transfers
+arrive with #26, so for now the agent says a person will call back and ends the call.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from typing import Any, Protocol
+
+from livekit.agents import Agent, AgentSession, RunContext, ToolError, function_tool, llm
+
+from ringbridge_agent.graph.engine import GraphState, Moved, Refused
+from ringbridge_agent.graph.silence import DEFAULT_SILENCE_S, SilenceWatch
+from ringbridge_core.spec import AgentSpec
+from ringbridge_core.spec.models import Node, SlotSpec
+
+log = logging.getLogger("ringbridge.agent.graph")
+
+HANDOFF_SAY = (
+    "I'll ask someone from the team to call you back as soon as possible. Thank you for calling."
+)
+LIMIT_SAY = "I'm sorry, I'm not able to sort this out right now. Someone will call you back."
+SILENT_SAY = "I can't hear anything, so I'll end the call now. Please call back anytime."
+CONTINUE = (
+    "You have just moved to this step. Continue the conversation from where it is: "
+    "don't greet again and don't repeat questions already answered."
+)
+STILL_THERE = "The caller has gone quiet. Briefly ask if they are still there."
+
+_FORMATS = {
+    "date": "a date as YYYY-MM-DD",
+    "time": "a time as HH:MM (24-hour)",
+    "phone": "a phone number with country code, e.g. +919876543210",
+    "email": "an email address",
+    "datetime_window": "when, in the caller's words, e.g. 'tomorrow morning'",
+}
+
+
+class ToolBackend(Protocol):
+    async def call(self, name: str, arguments: dict[str, Any], state: GraphState) -> str: ...
+
+
+class NotConnected:
+    """The default until connectors exist: tools answer honestly that they are not set up."""
+
+    async def call(self, name: str, arguments: dict[str, Any], state: GraphState) -> str:
+        return (
+            f"The {name} tool is not connected yet. Do not claim it was done. Tell the caller "
+            "a team member will follow up to complete this."
+        )
+
+
+class Hooks(Protocol):
+    """What the runtime reports and asks of the worker."""
+
+    def transition(self, moved: Moved) -> None: ...
+
+    def tool_call(self, name: str, arguments: dict[str, Any]) -> str:
+        """Record a tool call; returns an id the matching tool_result refers to."""
+        ...
+
+    def tool_result(
+        self, call_id: str, name: str, ok: bool, result: str, duration_ms: float
+    ) -> None: ...
+
+    async def end_call(self, reason: str) -> None: ...
+
+
+class NoHooks:
+    def transition(self, moved: Moved) -> None:
+        pass
+
+    def tool_call(self, name: str, arguments: dict[str, Any]) -> str:
+        return ""
+
+    def tool_result(
+        self, call_id: str, name: str, ok: bool, result: str, duration_ms: float
+    ) -> None:
+        pass
+
+    async def end_call(self, reason: str) -> None:
+        pass
+
+
+def tool_id(spec_name: str) -> str:
+    """`calendar.book` -> `calendar_book`: LLM tool names can't contain dots."""
+    return spec_name.replace(".", "_")
+
+
+def _slot_schema(spec: SlotSpec) -> dict[str, Any]:
+    schema: dict[str, Any]
+    if spec.type == "enum":
+        schema = {"type": "string", "enum": list(spec.values or [])}
+    elif spec.type == "number":
+        schema = {"type": "number"}
+    elif spec.type == "boolean":
+        schema = {"type": "boolean"}
+    else:
+        schema = {"type": "string"}
+    hint = spec.description or ""
+    if spec.type in _FORMATS:
+        hint = f"{hint} Give {_FORMATS[spec.type]}.".strip()
+    if hint:
+        schema["description"] = hint
+    return schema
+
+
+class GraphRuntime:
+    def __init__(
+        self,
+        spec: AgentSpec,
+        *,
+        tools: ToolBackend | None = None,
+        hooks: Hooks | None = None,
+    ) -> None:
+        self.spec = spec
+        self.state = GraphState(spec.spec.graph)
+        self.backend = tools or NotConnected()
+        self.hooks = hooks or NoHooks()
+        self._session: AgentSession[Any] | None = None
+        self._tasks: set[asyncio.Task[None]] = set()
+        self.silence = SilenceWatch(self.silence_timeout_s, self._reprompt, self._silent_goodbye)
+
+    # ---------------------------------------------------------------- session
+
+    def attach(self, session: AgentSession[Any]) -> None:
+        """Watch the session for node limits: caller turns (`conversation_item_added` fires for
+        every caller turn in voice and text mode alike; `on_user_turn_completed` is skipped in
+        text mode) and silence (agent and caller speaking states)."""
+        self._session = session
+        session.on("conversation_item_added", self._on_item)
+        session.on("agent_state_changed", self._on_agent_state)
+        session.on("user_state_changed", self._on_user_state)
+
+    async def end(self, reason: str) -> None:
+        """Every way the graph ends a call goes through here, so no timer outlives it."""
+        self.silence.stop()
+        await self.hooks.end_call(reason)
+
+    def silence_timeout_s(self) -> float:
+        return self.state.node.silence_timeout_s or DEFAULT_SILENCE_S
+
+    def _on_agent_state(self, ev: Any) -> None:
+        if getattr(ev, "new_state", None) == "listening" and not self.state.is_action():
+            self.silence.agent_listening()
+
+    def _on_user_state(self, ev: Any) -> None:
+        if getattr(ev, "new_state", None) == "speaking":
+            self.silence.caller_spoke()
+
+    async def _reprompt(self) -> None:
+        if self._session is not None:
+            self._session.generate_reply(instructions=STILL_THERE)
+
+    async def _silent_goodbye(self) -> None:
+        if self._session is not None:
+            handle = self._session.say(SILENT_SAY, allow_interruptions=False)
+            await handle.wait_for_playout()
+        await self.end("caller_silent")
+
+    def _on_item(self, ev: Any) -> None:
+        if getattr(ev.item, "role", None) != "user" or self.state.is_action():
+            return
+        if not self.state.user_turn():
+            task = asyncio.create_task(self._over_limit())
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+
+    async def _over_limit(self) -> None:
+        """The node's max_turns is used up: to a person if possible, else end politely."""
+        session = self._session
+        if session is None:  # pragma: no cover - only reachable through attach()
+            return
+        session.interrupt()
+        if moved := self.state.escape("max_turns"):
+            self.hooks.transition(moved)
+            session.update_agent(self.agent_for(moved.to_node, chat_ctx=self.history(session)))
+            return
+        handle = session.say(LIMIT_SAY, allow_interruptions=False)
+        await handle.wait_for_playout()
+        await self.end("max_turns")
+
+    # ---------------------------------------------------------------- agents
+
+    def start_agent(self) -> NodeAgent:
+        return self.agent_for(self.state.current, first=True)
+
+    def agent_for(
+        self, node_id: str, *, first: bool = False, chat_ctx: llm.ChatContext | None = None
+    ) -> NodeAgent:
+        return NodeAgent(self, node_id, first=first, chat_ctx=chat_ctx)
+
+    @staticmethod
+    def history(session: AgentSession[Any]) -> llm.ChatContext:
+        """The conversation so far, for the next node's agent. LiveKit starts a new agent with an
+        empty history unless it's handed over, and then the agent greets again and asks for
+        details the caller already gave. The old node's instructions are left out."""
+        return session.current_agent.chat_ctx.copy(exclude_instructions=True, exclude_handoff=True)
+
+    def instructions(self, node_id: str) -> str:
+        body = self.spec.spec
+        node = body.graph.nodes[node_id]
+        parts = [body.persona.strip(), f"Current step: {node_id}. Goal: {node.goal or ''}"]
+        if node.collect:
+            wanted = []
+            for name, s in node.collect.items():
+                need = "required" if s.required else "optional"
+                about = f" ({s.description})" if s.description else ""
+                wanted.append(f"- {name}: {s.type}, {need}{about}")
+            parts.append(
+                "Collect these details. Whenever the caller gives one, call record_details with it "
+                "before you reply. Then ask for the next missing one, one at a time.\n"
+                + "\n".join(wanted)
+            )
+        if self.state.slots:
+            known = ", ".join(f"{k}={v}" for k, v in self.state.slots.items())
+            parts.append(f"Already known: {known}. Don't ask for these again.")
+        if node.transitions:
+            moves = "\n".join(f"- {t.to}: when {t.when}" for t in node.transitions)
+            parts.append(
+                "When one of these is true, call go_to with that step. Required details must be "
+                "saved first.\n" + moves
+            )
+        for g in node.guardrails:
+            parts.append(
+                f"Before using {g.confirm_before}, read the details back and get a clear yes."
+            )
+        if node.tools:
+            parts.append(
+                "Never say something was done unless a tool result says it was. "
+                "Speak in short sentences; this is a phone call."
+            )
+        return "\n\n".join(parts)
+
+    def tools(self, node_id: str) -> list[llm.Tool | llm.Toolset]:
+        node = self.spec.spec.graph.nodes[node_id]
+        out: list[llm.Tool | llm.Toolset] = []
+        if node.collect:
+            out.append(self._record_tool(node))
+        if node.transitions:
+            out.append(self._go_to_tool(node))
+        out.extend(self._spec_tool(name) for name in node.tools)
+        return out
+
+    # ---------------------------------------------------------------- tools
+
+    def _record_tool(self, node: Node) -> llm.Tool:
+        schema = {
+            "type": "function",
+            "name": "record_details",
+            "description": "Save details the caller has given. Pass only the ones you know.",
+            "parameters": {
+                "type": "object",
+                "properties": {n: _slot_schema(s) for n, s in node.collect.items()},
+                "additionalProperties": False,
+            },
+        }
+
+        async def record_details(raw_arguments: dict[str, Any], context: RunContext[Any]) -> str:
+            saved, problems = [], []
+            for name, value in raw_arguments.items():
+                result = self.state.record(name, value)
+                if isinstance(result, Refused):
+                    problems.append(result.message)
+                else:
+                    saved.append(f"{name}={result}")
+            missing = self.state.missing()
+            reply = [
+                f"Saved: {', '.join(saved)}." if saved else "Nothing saved.",
+                *problems,
+                f"Still needed: {', '.join(missing)}."
+                if missing
+                else "All required details are in.",
+            ]
+            return " ".join(reply)
+
+        return function_tool(record_details, raw_schema=schema)
+
+    def _go_to_tool(self, node: Node) -> llm.Tool:
+        schema = {
+            "type": "function",
+            "name": "go_to",
+            "description": "Move the conversation to the next step.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "step": {"type": "string", "enum": [t.to for t in node.transitions]},
+                    "reason": {"type": "string", "description": "Why, in a few words."},
+                },
+                "required": ["step"],
+                "additionalProperties": False,
+            },
+        }
+
+        async def go_to(raw_arguments: dict[str, Any], context: RunContext[Any]) -> NodeAgent:
+            result = self.state.move(
+                str(raw_arguments.get("step", "")), str(raw_arguments.get("reason", ""))
+            )
+            if isinstance(result, Refused):
+                raise ToolError(result.message)
+            self.hooks.transition(result)
+            return self.agent_for(result.to_node, chat_ctx=self.history(context.session))
+
+        return function_tool(go_to, raw_schema=schema)
+
+    def _spec_tool(self, spec_name: str) -> llm.Tool:
+        schema = {
+            "type": "function",
+            "name": tool_id(spec_name),
+            "description": _describe(spec_name),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "details": {"type": "string", "description": "What to do, with every detail."}
+                },
+                "additionalProperties": False,
+            },
+        }
+
+        async def call_tool(raw_arguments: dict[str, Any], context: RunContext[Any]) -> str:
+            call_id = self.hooks.tool_call(spec_name, raw_arguments)
+            started = time.monotonic()
+
+            def done(ok: bool, result: str) -> None:
+                ms = (time.monotonic() - started) * 1000
+                self.hooks.tool_result(call_id, spec_name, ok, result, ms)
+
+            if spec_name == "call.end":
+                done(True, "ending")
+                await self.end("agent_ended")
+                return "The call is ending. Say nothing more."
+            try:
+                result = await self.backend.call(spec_name, raw_arguments, self.state)
+            except Exception as e:  # a broken connector must not break the call
+                log.warning("tool failed", extra={"tool": spec_name, "error": repr(e)})
+                done(False, repr(e))
+                raise ToolError(f"{spec_name} failed; apologise and offer a call back.") from e
+            done(True, result)
+            return result
+
+        return function_tool(call_tool, raw_schema=schema)
+
+
+def _describe(spec_name: str) -> str:
+    from ringbridge_core.spec import BUILTIN_TOOLS
+
+    return BUILTIN_TOOLS.get(spec_name, spec_name)
+
+
+class NodeAgent(Agent):
+    def __init__(
+        self,
+        runtime: GraphRuntime,
+        node_id: str,
+        *,
+        first: bool = False,
+        chat_ctx: llm.ChatContext | None = None,
+    ) -> None:
+        super().__init__(
+            instructions=runtime.instructions(node_id),
+            tools=runtime.tools(node_id),
+            id=node_id,
+            chat_ctx=chat_ctx,
+        )
+        self.runtime = runtime
+        self.node_id = node_id
+        self.first = first
+
+    async def on_enter(self) -> None:
+        node = self.runtime.spec.spec.graph.nodes[self.node_id]
+        if node.action == "transfer":
+            # Transfers arrive with #26. Until then: promise a call back, then hang up.
+            handle = self.session.say(HANDOFF_SAY, allow_interruptions=False)
+            await handle.wait_for_playout()
+            await self.runtime.end("handoff_requested")
+        elif not self.first:
+            # Carry on after the handoff without waiting for the caller, and without greeting
+            # again: this agent has the conversation so far.
+            self.session.generate_reply(instructions=CONTINUE)

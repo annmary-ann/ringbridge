@@ -72,14 +72,26 @@ def check(p: Plan, registry: Registry) -> list[str]:
     ]
 
 
+def limits(p: Plan, registry: Registry, kind: Kind) -> tuple[float, int]:
+    """The main provider's (timeout, retries) for a stage."""
+    ref = p.refs(kind)[0]
+    return registry.get(kind, ref.provider).limits(ref)
+
+
 def build_components(p: Plan, registry: Registry, env: dict[str, str]) -> dict[Kind, Any]:
     """One LiveKit component per stage; a FallbackAdapter when there are fallbacks."""
     from livekit.agents import llm, stt, tts
 
     ctx = BuildContext(env=env, language=p.language)
+    # Each fallback adapter gives an attempt as long as the main provider's timeout (its own
+    # default is 5-10 s, which a CPU model can't meet).
     adapters: dict[Kind, Any] = {
-        "stt": lambda items: stt.FallbackAdapter(items),
-        "llm": lambda items: llm.FallbackAdapter(items),
+        "stt": lambda items: stt.FallbackAdapter(
+            items, attempt_timeout=limits(p, registry, "stt")[0]
+        ),
+        "llm": lambda items: llm.FallbackAdapter(
+            items, attempt_timeout=limits(p, registry, "llm")[0]
+        ),
         "tts": lambda items: tts.FallbackAdapter(items),
     }
     out: dict[Kind, Any] = {}
@@ -91,12 +103,22 @@ def build_components(p: Plan, registry: Registry, env: dict[str, str]) -> dict[K
 
 def build_session(p: Plan, registry: Registry, env: dict[str, str]) -> Any:
     """An AgentSession with this plan's providers, VAD and turn-taking."""
-    from livekit.agents import AgentSession
+    from livekit.agents import AgentSession, APIConnectOptions
+    from livekit.agents.voice.agent_session import SessionConnectOptions
     from livekit.plugins import silero
+
+    def opts(kind: Kind) -> APIConnectOptions:
+        timeout, retries = limits(p, registry, kind)
+        return APIConnectOptions(
+            max_retry=retries, retry_interval=1.0, timeout=timeout, liveness_timeout=timeout
+        )
 
     parts = build_components(p, registry, env)
     t = p.turn
     return AgentSession(
+        conn_options=SessionConnectOptions(
+            stt_conn_options=opts("stt"), llm_conn_options=opts("llm"), tts_conn_options=opts("tts")
+        ),
         vad=silero.VAD.load(min_silence_duration=t.min_silence_s),
         stt=parts["stt"],
         llm=parts["llm"],

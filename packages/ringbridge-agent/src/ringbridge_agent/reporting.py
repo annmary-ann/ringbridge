@@ -16,7 +16,17 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from ringbridge_core.events import CallEnded, CallStarted, EndStatus, Metric, Speaker, Turn
+from ringbridge_core.events import (
+    CallEnded,
+    CallStarted,
+    EndStatus,
+    Metric,
+    Speaker,
+    ToolCall,
+    ToolResult,
+    Transition,
+    Turn,
+)
 
 log = logging.getLogger("ringbridge.agent.events")
 
@@ -58,9 +68,44 @@ class EventReporter:
     def call_started(self, from_number: str | None, to_number: str | None) -> None:
         self._add(CallStarted(**self._common(), from_number=from_number, to_number=to_number))
 
-    def turn(self, speaker: Speaker, text: str, *, interrupted: bool = False) -> None:
+    def turn(
+        self, speaker: Speaker, text: str, *, interrupted: bool = False, node: str | None = None
+    ) -> None:
         if text.strip():
-            self._add(Turn(**self._common(), speaker=speaker, text=text, interrupted=interrupted))
+            self._add(
+                Turn(
+                    **self._common(), speaker=speaker, text=text, interrupted=interrupted, node=node
+                )
+            )
+
+    def transition(self, from_node: str | None, to_node: str, reason: str = "") -> None:
+        self._add(
+            Transition(**self._common(), from_node=from_node, to_node=to_node, reason=reason[:500])
+        )
+
+    def tool_call(self, name: str, arguments: dict[str, Any], node: str | None = None) -> str:
+        """Record a tool call; returns the id its result refers to."""
+        common = self._common()
+        call_id = f"tc{common['seq']}"
+        self._add(
+            ToolCall(**common, tool_call_id=call_id, name=name, arguments=arguments, node=node)
+        )
+        return call_id
+
+    def tool_result(
+        self, call_id: str, name: str, ok: bool, result: str, duration_ms: float
+    ) -> None:
+        self._add(
+            ToolResult(
+                **self._common(),
+                tool_call_id=call_id,
+                name=name,
+                ok=ok,
+                result=result[:2000] if ok else None,
+                error=None if ok else result[:2000],
+                duration_ms=round(duration_ms, 1),
+            )
+        )
 
     def metric(self, name: str, value_ms: float) -> None:
         self._add(Metric(**self._common(), name=name, value=round(value_ms, 1), unit="ms"))
