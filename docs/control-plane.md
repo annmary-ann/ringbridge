@@ -27,6 +27,7 @@ Settings come from `RINGBRIDGE_*` environment variables or `.env`:
 | `RINGBRIDGE_WORKER_TOKEN` | unset | Shared secret agent workers exchange for short-lived tokens; unset disables `/internal` |
 | `RINGBRIDGE_WORKER_TOKEN_TTL_S` | `900` | Lifetime of a worker token |
 | `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | the dev stack's | Also accepted with a `RINGBRIDGE_` prefix |
+| `RINGBRIDGE_SIP_RECONCILE_INTERVAL_S` | `300` | How often LiveKit's SIP setup is checked against the database; `0` turns it off |
 | `RINGBRIDGE_AGENT_NAME` | `ringbridge` | LiveKit Agents worker name that dispatch rules send calls to |
 
 ## Health
@@ -145,6 +146,15 @@ trunks and adding, moving or removing numbers updates LiveKit straight away.
 
 - A LiveKit failure never loses your change: the trunk shows `sync_status: error` with the reason,
   and `POST /v1/sip-trunks/{id}/sync` retries. Objects deleted in LiveKit by hand are recreated.
+- **The server keeps LiveKit in step by itself.** At start and every
+  `RINGBRIDGE_SIP_RECONCILE_INTERVAL_S` (default 300; 0 turns it off) it re-syncs every inbound
+  trunk. That recreates whatever LiveKit lost, for example after Redis was restarted without
+  persistence. It also deletes trunks and rules that Ringbridge created (marked with
+  `ringbridge_trunk_id` in their metadata) but that are no longer current. Nothing else in LiveKit
+  is touched. A Postgres advisory lock lets only one server instance do this at a time. Drift is
+  logged as a warning. `POST /v1/sip-trunks/reconcile` runs it now and returns what it fixed.
+- LiveKit refuses an inbound trunk that has no numbers, no `allowed_addresses` and no auth, so
+  an open trunk stays in `sync_status: error` until its first number is added.
 - `auth_password` is passed to LiveKit and never stored or returned.
 - A trunk with neither `allowed_addresses` nor auth answers anyone who can reach the SIP port;
   responses carry a warning until you set one.

@@ -13,7 +13,7 @@ from fastapi import FastAPI, Request, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from ringbridge_server import __version__
+from ringbridge_server import __version__, reconcile
 from ringbridge_server.api import agents, calls, internal_auth, livekit_webhooks, telephony
 from ringbridge_server.db import make_engine, make_sessionmaker
 from ringbridge_server.migrate import head_revision
@@ -33,7 +33,15 @@ def create_app(settings: Settings | None = None, *, sip: SipControl | None = Non
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         log.info("server starting", extra={"version": __version__})
+        loop_task = None
+        if settings.sip_reconcile_interval_s > 0:
+            loop_task = asyncio.create_task(
+                reconcile.run_forever(maker, sip, settings.sip_reconcile_interval_s)
+            )
         yield
+        if loop_task is not None:
+            loop_task.cancel()
+            await asyncio.gather(loop_task, return_exceptions=True)
         await sip.aclose()
         await engine.dispose()
 
@@ -46,7 +54,8 @@ def create_app(settings: Settings | None = None, *, sip: SipControl | None = Non
     )
     app.state.settings = settings
     app.state.engine = engine
-    app.state.sessionmaker = make_sessionmaker(engine)
+    maker = make_sessionmaker(engine)
+    app.state.sessionmaker = maker
     app.state.sip = sip
     app.state.schema_head = head_revision()
 

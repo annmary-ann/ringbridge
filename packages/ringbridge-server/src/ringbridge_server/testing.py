@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ringbridge_server.telephony import TrunkSpec
+from ringbridge_server.telephony import Managed, TrunkSpec
 
 
 class InMemorySip:
@@ -14,6 +14,7 @@ class InMemorySip:
     def __init__(self) -> None:
         self.trunks: dict[str, TrunkSpec] = {}
         self.rules: dict[str, str] = {}
+        self.rule_owner: dict[str, str] = {}
         self.fail = False
         self.passwords: list[str | None] = []
         self._next = 0
@@ -25,14 +26,18 @@ class InMemorySip:
     async def ensure_trunk(self, trunk: TrunkSpec) -> str:
         if self.fail:
             raise ConnectionError("LiveKit unreachable")
-        trunk_id = trunk.livekit_trunk_id or self._id("ST")
+        # Like LiveKit: a stored id that no longer exists means the object must be recreated.
+        known = trunk.livekit_trunk_id
+        trunk_id = known if known in self.trunks else self._id("ST")
         self.trunks[trunk_id] = trunk
         self.passwords.append(trunk.auth_password)
         return trunk_id
 
     async def ensure_dispatch(self, trunk: TrunkSpec, livekit_trunk_id: str) -> str:
-        rule_id = trunk.livekit_dispatch_rule_id or self._id("SDR")
+        known = trunk.livekit_dispatch_rule_id
+        rule_id = known if known in self.rules else self._id("SDR")
         self.rules[rule_id] = livekit_trunk_id
+        self.rule_owner[rule_id] = str(trunk.id)
         return rule_id
 
     async def remove_inbound(self, trunk_id: str | None, dispatch_rule_id: str | None) -> None:
@@ -40,6 +45,25 @@ class InMemorySip:
             raise ConnectionError("LiveKit unreachable")
         self.trunks.pop(trunk_id or "", None)
         self.rules.pop(dispatch_rule_id or "", None)
+
+    async def list_managed(self) -> list[Managed]:
+        if self.fail:
+            raise ConnectionError("LiveKit unreachable")
+        out = [Managed("trunk", i, str(t.id)) for i, t in self.trunks.items()]
+        return out + [Managed("rule", i, o) for i, o in self.rule_owner.items() if i in self.rules]
+
+    async def delete_managed(self, item: Managed) -> None:
+        if item.kind == "trunk":
+            self.trunks.pop(item.livekit_id, None)
+        else:
+            self.rules.pop(item.livekit_id, None)
+            self.rule_owner.pop(item.livekit_id, None)
+
+    def wipe(self) -> None:
+        """What a LiveKit restart with non-persistent Redis does."""
+        self.trunks.clear()
+        self.rules.clear()
+        self.rule_owner.clear()
 
     async def aclose(self) -> None:
         pass

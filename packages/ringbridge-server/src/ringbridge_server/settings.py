@@ -52,6 +52,8 @@ class Settings(BaseSettings):
             "RINGBRIDGE_LIVEKIT_API_SECRET", "LIVEKIT_API_SECRET", "livekit_api_secret"
         ),
     )
+    # Re-sync LiveKit's SIP trunks with the database at start and this often; 0 turns it off.
+    sip_reconcile_interval_s: float = Field(default=300, ge=0)
     # The LiveKit Agents worker name that dispatch rules send calls to.
     agent_name: str = "ringbridge"
 
