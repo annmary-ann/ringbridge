@@ -36,7 +36,7 @@ async def test_trunks_lost_by_livekit_are_recreated(
     in_sync = (await client.post("/v1/sip-trunks/reconcile")).json()
     assert in_sync == {
         "ran": True,
-        "trunks": 1,
+        "trunks": 2,  # inbound and outbound trunks alike
         "recreated": [],
         "orphans_removed": 0,
         "errors": [],
@@ -44,7 +44,7 @@ async def test_trunks_lost_by_livekit_are_recreated(
 
     sip.wipe()  # LiveKit restarted with a non-persistent Redis
     healed = (await client.post("/v1/sip-trunks/reconcile")).json()
-    assert healed["recreated"] == ["a"]
+    assert healed["recreated"] == ["a"]  # "outgoing" has no number yet: nothing to recreate
     after = (await client.get(f"/v1/sip-trunks/{a['id']}")).json()
     assert after["livekit_trunk_id"] != a["livekit_trunk_id"]
     assert sip.numbers(after["livekit_trunk_id"]) == ["+914842000123"]

@@ -33,13 +33,15 @@ class TrunkSpec:
     auth_password: str | None = None  # only when it is being set or changed
     livekit_trunk_id: str | None = None
     livekit_dispatch_rule_id: str | None = None
+    sip_address: str | None = None  # outbound: where calls are sent
+    livekit_outbound_trunk_id: str | None = None
 
 
 @dataclass(frozen=True)
 class Managed:
     """A LiveKit trunk or dispatch rule that Ringbridge created (its metadata says so)."""
 
-    kind: Literal["trunk", "rule"]
+    kind: Literal["trunk", "rule", "outbound"]
     livekit_id: str
     ringbridge_trunk_id: str
 
@@ -55,6 +57,14 @@ class SipControl(Protocol):
 
     async def remove_inbound(self, trunk_id: str | None, dispatch_rule_id: str | None) -> None:
         """Delete both from LiveKit. Missing ones are not an error."""
+        ...
+
+    async def ensure_outbound(self, trunk: TrunkSpec) -> str:
+        """Create or update the LiveKit outbound trunk that dials through `sip_address`."""
+        ...
+
+    async def dial(self, room: str, outbound_trunk_id: str, to: str, metadata: str) -> None:
+        """Send the agent into `room`, then call `to` through the outbound trunk."""
         ...
 
     async def list_managed(self) -> list[Managed]:
@@ -203,10 +213,64 @@ class LiveKitSip:
             if e.code != _NOT_FOUND:
                 raise
 
+    async def ensure_outbound(self, trunk: TrunkSpec) -> str:
+        sip = self._lk().sip
+        metadata, name = _labels(trunk)
+        address = trunk.sip_address or ""
+        found = None
+        if trunk.livekit_outbound_trunk_id:
+            listed = await sip.list_outbound_trunk(
+                api.ListSIPOutboundTrunkRequest(trunk_ids=[trunk.livekit_outbound_trunk_id])
+            )
+            found = listed.items[0] if listed.items else None
+        if found is not None:
+            info = await sip.update_outbound_trunk_fields(
+                found.sip_trunk_id,
+                address=address,
+                numbers=trunk.numbers or None,
+                auth_username=trunk.auth_username or "",
+                auth_password=trunk.auth_password,
+                name=name,
+                metadata=metadata,
+            )
+        else:
+            info = await sip.create_outbound_trunk(
+                api.CreateSIPOutboundTrunkRequest(
+                    trunk=api.SIPOutboundTrunkInfo(
+                        name=name,
+                        metadata=metadata,
+                        address=address,
+                        numbers=trunk.numbers,
+                        auth_username=trunk.auth_username or "",
+                        auth_password=trunk.auth_password or "",
+                    )
+                )
+            )
+        return str(info.sip_trunk_id)
+
+    async def dial(self, room: str, outbound_trunk_id: str, to: str, metadata: str) -> None:
+        lk = self._lk()
+        await lk.room.create_room(api.CreateRoomRequest(name=room, empty_timeout=60))
+        await lk.agent_dispatch.create_dispatch(
+            api.CreateAgentDispatchRequest(
+                agent_name=self._settings.agent_name, room=room, metadata=metadata
+            )
+        )
+        await lk.sip.create_sip_participant(
+            api.CreateSIPParticipantRequest(
+                sip_trunk_id=outbound_trunk_id,
+                sip_call_to=to,
+                room_name=room,
+                participant_identity="callee",
+                wait_until_answered=False,
+            )
+        )
+
     async def list_managed(self) -> list[Managed]:
         sip = self._lk().sip
         trunks = await sip.list_inbound_trunk(api.ListSIPInboundTrunkRequest())
         rules = await sip.list_dispatch_rule(api.ListSIPDispatchRuleRequest())
+        outbound = await sip.list_outbound_trunk(api.ListSIPOutboundTrunkRequest())
         out = [
             Managed("trunk", t.sip_trunk_id, owner)
             for t in trunks.items
@@ -217,12 +281,17 @@ class LiveKitSip:
             for r in rules.items
             if (owner := _owner(r.metadata))
         ]
+        out += [
+            Managed("outbound", t.sip_trunk_id, owner)
+            for t in outbound.items
+            if (owner := _owner(t.metadata))
+        ]
         return out
 
     async def delete_managed(self, item: Managed) -> None:
         if item.kind == "rule":
             await self.remove_inbound(None, item.livekit_id)
-        else:
+        else:  # inbound and outbound trunks are deleted the same way
             await self.remove_inbound(item.livekit_id, None)
 
     async def aclose(self) -> None:

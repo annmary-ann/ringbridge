@@ -15,6 +15,8 @@ class InMemorySip:
         self.trunks: dict[str, TrunkSpec] = {}
         self.rules: dict[str, str] = {}
         self.rule_owner: dict[str, str] = {}
+        self.outbound: dict[str, TrunkSpec] = {}
+        self.dials: list[dict[str, str]] = []
         self.fail = False
         self.passwords: list[str | None] = []
         self._next = 0
@@ -46,15 +48,35 @@ class InMemorySip:
         self.trunks.pop(trunk_id or "", None)
         self.rules.pop(dispatch_rule_id or "", None)
 
+    async def ensure_outbound(self, trunk: TrunkSpec) -> str:
+        if self.fail:
+            raise ConnectionError("LiveKit unreachable")
+        known = trunk.livekit_outbound_trunk_id
+        trunk_id = known if known in self.outbound else self._id("ST_OUT")
+        self.outbound[trunk_id] = trunk
+        return trunk_id
+
+    async def dial(self, room: str, outbound_trunk_id: str, to: str, metadata: str) -> None:
+        if self.fail:
+            raise ConnectionError("LiveKit unreachable")
+        if outbound_trunk_id not in self.outbound:
+            raise LookupError(f"no outbound trunk {outbound_trunk_id}")
+        self.dials.append(
+            {"room": room, "trunk": outbound_trunk_id, "to": to, "metadata": metadata}
+        )
+
     async def list_managed(self) -> list[Managed]:
         if self.fail:
             raise ConnectionError("LiveKit unreachable")
         out = [Managed("trunk", i, str(t.id)) for i, t in self.trunks.items()]
+        out += [Managed("outbound", i, str(t.id)) for i, t in self.outbound.items()]
         return out + [Managed("rule", i, o) for i, o in self.rule_owner.items() if i in self.rules]
 
     async def delete_managed(self, item: Managed) -> None:
         if item.kind == "trunk":
             self.trunks.pop(item.livekit_id, None)
+        elif item.kind == "outbound":
+            self.outbound.pop(item.livekit_id, None)
         else:
             self.rules.pop(item.livekit_id, None)
             self.rule_owner.pop(item.livekit_id, None)
@@ -64,6 +86,7 @@ class InMemorySip:
         self.trunks.clear()
         self.rules.clear()
         self.rule_owner.clear()
+        self.outbound.clear()
 
     async def aclose(self) -> None:
         pass

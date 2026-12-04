@@ -285,3 +285,35 @@ async def test_graph_events_are_reported() -> None:
         123.5,
     )
     assert (events[4]["ok"], events[4]["result"], events[4]["error"]) == (False, None, "timeout")
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [
+        (json.dumps({"call_id": "c7", "direction": "outbound"}), "c7"),
+        (json.dumps({"call_id": "c7"}), None),  # not marked outbound
+        (json.dumps({"to_number": "+1"}), None),  # an inbound web call
+        ("", None),
+        ("not json", None),
+    ],
+)
+def test_outbound_call_id(metadata: str, expected: str | None) -> None:
+    assert call.outbound_call_id(metadata) == expected
+
+
+@pytest.mark.anyio
+async def test_client_fetches_the_route_of_an_existing_call() -> None:
+    server = FakeServer()
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/internal/calls/c7/route":
+            server.requests.append(req)
+            agent = {"id": "a", "name": "n", "version_id": "v", "version": 1, "spec": {}}
+            body = {"call": {"id": "c7"}, "action": "answer", "reason": None, "agent": agent}
+            return httpx.Response(200, json=body | {"caller": {"number": None}})
+        return server(req)
+
+    cp = ControlPlane("http://cp", "secret", transport=httpx.MockTransport(handler))
+    r = await cp.route_existing("c7")
+    assert (r.call_id, r.action, r.agent and r.agent.version) == ("c7", "answer", 1)
+    await cp.aclose()

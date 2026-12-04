@@ -37,6 +37,9 @@ Control can block the audio libraries it needs.
 
 1. **Who was called.** SIP calls carry the dialled and calling numbers as participant
    attributes. Web calls take them from the dispatch metadata.
+   **Outbound calls** the control plane placed (`ringbridge call test`) carry their call id
+   instead; the worker asks `/internal/calls/{id}/route`, warms up while the phone rings, and
+   greets only once the callee answers (`no_answer` after 60 s).
 2. **Which agent.** `POST /internal/calls/inbound` returns the published spec to run, or a reason
    to reject: unknown number, number not bound, no published version.
 3. **Can this worker run it?** The spec is parsed and every provider checked against this

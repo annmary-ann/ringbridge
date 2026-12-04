@@ -17,6 +17,10 @@ from ringbridge_server.telephony import SipControl, TrunkSpec
 
 log = logging.getLogger("ringbridge.routing")
 
+OUTBOUND_NEEDS_NUMBER = (
+    "outbound calls start once the trunk has a number (LiveKit needs a caller ID): "
+    "attach one with ringbridge numbers attach"
+)
 RejectReason = Literal["unknown_number", "number_not_bound", "no_published_version"]
 _NOT_DIGITS = re.compile(r"[\s\-().]")
 
@@ -85,26 +89,36 @@ async def sync_trunk(
     reason, and `POST /v1/sip-trunks/{id}/sync` retries. Each LiveKit id is saved as soon as it
     exists, so a retry updates what was created instead of creating a duplicate.
     """
-    if trunk.direction == "outbound":
-        trunk.sync_status = "not_applicable"
-        return
+    numbers = await trunk_numbers(session, trunk.id)
     spec = TrunkSpec(
         id=trunk.id,
         name=trunk.name,
-        numbers=await trunk_numbers(session, trunk.id),
+        numbers=numbers,
         allowed_addresses=list(trunk.allowed_addresses or []),
         auth_username=trunk.auth_username,
         auth_password=auth_password,
         livekit_trunk_id=trunk.livekit_trunk_id,
         livekit_dispatch_rule_id=trunk.livekit_dispatch_rule_id,
+        sip_address=trunk.sip_address,
+        livekit_outbound_trunk_id=trunk.livekit_outbound_trunk_id,
     )
     try:
-        trunk.livekit_trunk_id = await sip.ensure_trunk(spec)
-        trunk.livekit_dispatch_rule_id = await sip.ensure_dispatch(spec, trunk.livekit_trunk_id)
+        if trunk.direction in ("inbound", "both"):
+            trunk.livekit_trunk_id = await sip.ensure_trunk(spec)
+            trunk.livekit_dispatch_rule_id = await sip.ensure_dispatch(spec, trunk.livekit_trunk_id)
+        if trunk.direction == "outbound" and not trunk.sip_address:
+            raise ValueError("an outbound trunk needs sip_address: where to send calls")
+        if trunk.direction in ("outbound", "both") and trunk.sip_address and numbers:
+            trunk.livekit_outbound_trunk_id = await sip.ensure_outbound(spec)
     except Exception as e:  # any LiveKit or network failure is recorded, not raised
         log.warning("LiveKit sync failed", extra={"trunk_id": str(trunk.id), "error": repr(e)})
         trunk.sync_status = "error"
         trunk.sync_error = f"{type(e).__name__}: {e}"[:500]
+        return
+    if trunk.direction != "inbound" and trunk.sip_address and not numbers:
+        # LiveKit needs a caller ID before it accepts an outbound trunk.
+        trunk.sync_status = "pending"
+        trunk.sync_error = OUTBOUND_NEEDS_NUMBER
         return
     trunk.sync_status = "synced"
     trunk.sync_error = None

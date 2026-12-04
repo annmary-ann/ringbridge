@@ -37,6 +37,7 @@ class WorkerSettings:
     agent_name: str = "ringbridge"
     wait_for_caller_s: float = 30
     warm_up_timeout_s: float = 180
+    ring_timeout_s: float = 60
     apology_timeout_s: float = 15
 
     @classmethod
@@ -80,15 +81,19 @@ async def handle_call(ctx: JobContext, settings: WorkerSettings, registry: Regis
         return
 
     kind = "sip" if caller.kind == rtc.ParticipantKind.PARTICIPANT_KIND_SIP else "web"
-    numbers = call.numbers_for(kind, caller.attributes, ctx.job.metadata)
-    if numbers is None:
+    outbound_id = call.outbound_call_id(ctx.job.metadata)
+    numbers = None if outbound_id else call.numbers_for(kind, caller.attributes, ctx.job.metadata)
+    if outbound_id is None and numbers is None:
         log.warning("no dialled number for this call", extra={"room": ctx.room.name})
         await _hang_up(ctx)
         return
 
     cp = ControlPlane(settings.server_url, settings.worker_secret)
     try:
-        route = await cp.route_inbound(ctx.room.name, numbers.dialled, numbers.caller)
+        if numbers is not None:
+            route = await cp.route_inbound(ctx.room.name, numbers.dialled, numbers.caller)
+        else:  # outbound: checked above that one of the two is set
+            route = await cp.route_existing(str(outbound_id))
     except httpx.HTTPError as e:
         log.error("control plane unreachable; hanging up", extra={"error": repr(e)})
         await cp.aclose()
@@ -106,10 +111,14 @@ async def handle_call(ctx: JobContext, settings: WorkerSettings, registry: Regis
         return
 
     env = dict(os.environ)
-    try:
-        await asyncio.wait_for(warm_up(decision.plan, registry, env), settings.warm_up_timeout_s)
-    except TimeoutError:
-        log.warning("warm-up took too long; answering anyway")
+    warming = asyncio.create_task(_warm(decision, registry, env, settings))
+    # Outbound: warm up while the phone rings, and greet only once they pick up.
+    if outbound_id is not None and not await _answered(ctx, caller, settings.ring_timeout_s):
+        warming.cancel()
+        events.call_ended("no_answer", "no_answer")
+        await _finish(ctx, events, cp)
+        return
+    await warming
 
     session = build_session(decision.plan, registry, env)
     ending: list[asyncio.Task[None]] = []
@@ -169,10 +178,48 @@ async def handle_call(ctx: JobContext, settings: WorkerSettings, registry: Regis
 
     ctx.add_shutdown_callback(_on_shutdown)
 
-    events.call_started(numbers.caller, numbers.dialled)
+    if numbers is not None:
+        events.call_started(numbers.caller, numbers.dialled)
+    else:
+        events.call_started(None, caller.attributes.get("sip.phoneNumber"))
     await session.start(runtime.start_agent(), room=ctx.room)
     if text := call.greeting(decision.spec):
         session.say(text, allow_interruptions=False)
+
+
+async def _warm(
+    decision: call.Answer, registry: Registry, env: dict[str, str], settings: WorkerSettings
+) -> None:
+    try:
+        await asyncio.wait_for(warm_up(decision.plan, registry, env), settings.warm_up_timeout_s)
+    except TimeoutError:
+        log.warning("warm-up took too long; answering anyway")
+
+
+async def _answered(ctx: JobContext, callee: rtc.RemoteParticipant, timeout_s: float) -> bool:
+    """For an outbound call: wait until the callee picks up (LiveKit sets sip.callStatus)."""
+    if callee.attributes.get("sip.callStatus", "active") == "active":
+        return True
+    done: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+
+    def changed(_: object, p: rtc.Participant) -> None:
+        active = p.attributes.get("sip.callStatus") == "active"
+        if p.identity == callee.identity and active and not done.done():
+            done.set_result(True)
+
+    def left(p: rtc.RemoteParticipant) -> None:
+        if p.identity == callee.identity and not done.done():
+            done.set_result(False)  # rejected, busy or hung up before answering
+
+    ctx.room.on("participant_attributes_changed", changed)
+    ctx.room.on("participant_disconnected", left)
+    try:
+        return await asyncio.wait_for(done, timeout_s)
+    except TimeoutError:
+        return False
+    finally:
+        ctx.room.off("participant_attributes_changed", changed)
+        ctx.room.off("participant_disconnected", left)
 
 
 class WorkerHooks:

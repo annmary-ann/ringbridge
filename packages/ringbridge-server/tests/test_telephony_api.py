@@ -56,13 +56,29 @@ async def test_inbound_trunk_is_synced_to_livekit(
     assert sip.passwords == ["s3cret-pass", None]
 
 
-async def test_open_trunk_warns_and_outbound_is_not_synced(client: httpx.AsyncClient) -> None:
+async def test_open_trunk_warns_and_outbound_trunks_sync_outbound_only(
+    client: httpx.AsyncClient, sip: InMemorySip
+) -> None:
     open_trunk = await _trunk(client, allowed_addresses=[])
     assert open_trunk["warnings"] == [OPEN_TRUNK_WARNING]
     outbound = await _trunk(client, name="out", direction="outbound", sip_address="sip.example")
-    assert outbound["sync_status"] == "not_applicable"
-    assert outbound["livekit_trunk_id"] is None
+    # LiveKit won't take an outbound trunk without a caller ID: pending, not an error.
+    assert outbound["sync_status"] == "pending"
+    assert "once the trunk has a number" in outbound["sync_error"]
+    assert outbound["livekit_outbound_trunk_id"] is None
+    r = await client.post(
+        "/v1/phone-numbers", json={"e164": "+914842000999", "sip_trunk_id": outbound["id"]}
+    )
+    assert r.status_code == 201
+    outbound = (await client.get(f"/v1/sip-trunks/{outbound['id']}")).json()
+    assert outbound["sync_status"] == "synced"
+    assert outbound["livekit_trunk_id"] is None  # no inbound side
+    assert sip.outbound[outbound["livekit_outbound_trunk_id"]].sip_address == "sip.example"
+    assert sip.outbound[outbound["livekit_outbound_trunk_id"]].numbers == ["+914842000999"]
     assert outbound["warnings"] == []
+    nowhere = await _trunk(client, name="nowhere", direction="outbound")
+    assert nowhere["sync_status"] == "error"
+    assert "needs sip_address" in nowhere["sync_error"]
 
 
 async def test_livekit_failure_is_recorded_and_retried(

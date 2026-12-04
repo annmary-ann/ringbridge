@@ -167,6 +167,8 @@ class SipTrunk(Base):
     )
     auth_username: Mapped[str | None] = mapped_column(String(100))
     livekit_dispatch_rule_id: Mapped[str | None] = mapped_column(String(100), unique=True)
+    # Outbound (and "both") trunks with a sip_address: the LiveKit outbound trunk used to dial.
+    livekit_outbound_trunk_id: Mapped[str | None] = mapped_column(String(100), unique=True)
     sync_status: Mapped[str] = mapped_column(String(16), server_default="pending")
     sync_error: Mapped[str | None] = mapped_column(Text)
     synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

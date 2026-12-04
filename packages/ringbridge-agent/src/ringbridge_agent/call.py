@@ -41,6 +41,17 @@ def numbers_for(kind: str, attributes: Mapping[str, str], job_metadata: str) -> 
     return Numbers(str(meta["to_number"]), meta.get("from_number"))
 
 
+def outbound_call_id(job_metadata: str) -> str | None:
+    """An outbound call the control plane placed carries its call id in the dispatch."""
+    try:
+        meta = json.loads(job_metadata or "{}")
+    except json.JSONDecodeError:
+        return None
+    if isinstance(meta, dict) and meta.get("direction") == "outbound" and meta.get("call_id"):
+        return str(meta["call_id"])
+    return None
+
+
 @dataclass(frozen=True)
 class Answer:
     spec: AgentSpec
