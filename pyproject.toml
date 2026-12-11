@@ -15,7 +15,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "httpx>=0.29.0",
-    "hypothesis>=6.120",
+    "hypothesis>=6.170.33",
     "mypy>=1.13",
     "poethepoet>=0.31",
     "pre-commit>=4.0",
@@ -23,7 +23,7 @@ dev = [
     "pytest-cov>=6.0",
     "ruff>=0.17.6",
     "types-jsonschema>=4.23",
-    "types-pyyaml>=6.0.12.20261122",
+    "types-pyyaml>=6.0.12.20261206",
 ]
 
 [tool.uv]
