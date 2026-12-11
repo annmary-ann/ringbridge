@@ -15,7 +15,7 @@ classifiers = [
 ]
 dependencies = [
     "httpx>=0.28",
-    "pyyaml>=6.0",
+    "pyyaml>=6.0.4",
     "ringbridge-core",
     "typer>=0.15",
 ]
