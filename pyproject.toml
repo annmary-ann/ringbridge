@@ -74,9 +74,12 @@ src = ["packages/*/src", "packages/*/tests"]
 select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "N", "S", "PT", "RET", "ARG"]
 
 [tool.ruff.lint.per-file-ignores]
-"packages/*/tests/**" = ["S101", "S105", "S106", "ARG"]  # asserts, test credentials, test doubles
+"packages/*/tests/**" = ["S101", "S105", "S106", "ARG"]
+"examples/**/tests/**" = ["S101"]  # asserts, test credentials, test doubles
 # Spikes are throwaway experiments run in containers: temp files, own subprocesses, asserts.
 "spikes/**" = ["S101", "S108", "S603", "ARG001"]
+# Contract suites that ship in a package for connector authors to run: they are tests.
+"packages/*/src/*/testing.py" = ["S101"]
 
 # ---------- mypy ----------
 [tool.mypy]

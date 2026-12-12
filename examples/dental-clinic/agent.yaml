@@ -41,6 +41,23 @@ spec:
       sun: closed
     knowledge: [./kb/services.md, ./kb/faq.md]
 
+  # What the calendar.*, crm.* and message.send tools act on. `fake` keeps everything in memory
+  # (seeded below), so the example runs with no accounts. Swap in real systems as connectors
+  # land (docs/connectors/README.md lists what is available).
+  connectors:
+    calendar:
+      provider: fake
+      options:
+        slot_minutes: 30
+        appointments:
+          - { start: "2027-01-05T10:00:00+05:30", name: Ravi Menon, phone: "+919800000002" }
+    crm:
+      provider: fake
+      options:
+        contacts:
+          - { name: Priya Nair, phone: "+919800000001", email: priya@example.com }
+    messaging: { provider: fake }
+
   graph:
     start: triage
     nodes:

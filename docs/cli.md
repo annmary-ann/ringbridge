@@ -43,6 +43,7 @@ number then reaches your own agent.
 | `call test DESTINATION --as NUMBER [--no-wait] [--timeout]` | The agent on NUMBER calls DESTINATION through its trunk; prints the transcript when the call ends |
 | `calls list [--limit]` | Recent calls |
 | `calls show ID` | A call's details and transcript; the short id from `calls list` works |
+| `connectors list` | Connectors installed here, built-in and third-party, and the kinds each backs ([connectors](connectors/README.md)) |
 
 ## Outbound test calls
 

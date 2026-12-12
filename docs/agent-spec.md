@@ -27,6 +27,7 @@ spec:
   persona:     "Who the agent is and how it talks."
   disclosures: { greeting: "Hi, this is ... an AI assistant. This call is recorded." }
   business:    { timezone: Asia/Kolkata, hours: { mon-sat: "09:00-19:00", sun: closed }, knowledge: [...] }
+  connectors:  { calendar: { provider: fake }, crm: {...}, messaging: {...} }
   graph:       { start: triage, nodes: { triage: {...}, booking: {...} } }
   post_call:   { extract: {...}, follow_ups: [...] }
 ```
@@ -38,6 +39,11 @@ Unknown keys are errors everywhere, so a typo like `persnoa:` is caught instead 
 tried in order when one fails, and `turn` sets endpointing and interruptions. `overrides`
 replaces a stage's provider for one language. Providers, their options and the defaults are
 in [providers](providers.md).
+
+`connectors` picks what the tools act on: a calendar for `calendar.*`, a CRM for
+`crm.lookup_contact` and call logging, and messaging for `message.send`. Each is a block like
+`{ provider: fake, options: {...} }`; secrets stay in environment variables. See
+[connectors](connectors/README.md).
 
 ## Nodes
 
@@ -77,6 +83,7 @@ Built-in tools: `calendar.availability`, `calendar.book`, `calendar.reschedule`,
 **Warnings**, which pass unless `--strict`:
 - unreachable nodes
 - side-effect tools without `confirm_before`
+- a tool whose connector isn't set (e.g. `calendar.book` with no `connectors.calendar`)
 - no way to end or transfer the call
 - the disclosure check turned off
 - `detect` with no other locales
