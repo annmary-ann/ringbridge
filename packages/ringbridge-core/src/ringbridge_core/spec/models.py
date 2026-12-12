@@ -13,6 +13,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    JsonValue,
     StringConstraints,
     field_validator,
     model_validator,
@@ -266,6 +267,26 @@ class PostCall(Strict):
     follow_ups: list[FollowUp] = Field(default_factory=list)
 
 
+# ---------------------------------------------------------------- connectors
+
+
+class ConnectorRef(Strict):
+    """Which connector backs a kind of tool, e.g. `calendar: { provider: google }` (ADR-0007)."""
+
+    provider: NonEmpty = Field(description="Connector id, e.g. fake, google, hubspot.")
+    options: dict[str, JsonValue] = Field(
+        default_factory=dict,
+        description="Connector settings. Secrets are never put here: name an environment "
+        "variable instead (each connector documents which).",
+    )
+
+
+class Connectors(Strict):
+    calendar: ConnectorRef | None = Field(None, description="Backs the calendar.* tools.")
+    crm: ConnectorRef | None = Field(None, description="Backs crm.* tools and call logging.")
+    messaging: ConnectorRef | None = Field(None, description="Backs message.send.")
+
+
 # ---------------------------------------------------------------- root
 
 
@@ -276,6 +297,7 @@ class AgentBody(Strict):
     disclosures: Disclosures = Field(default_factory=Disclosures)
     business: Business
     graph: Graph
+    connectors: Connectors = Field(default_factory=Connectors)
     post_call: PostCall = Field(default_factory=PostCall)
 
 

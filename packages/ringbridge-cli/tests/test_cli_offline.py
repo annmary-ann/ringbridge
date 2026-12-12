@@ -22,7 +22,7 @@ run = CliRunner().invoke
 def test_version_and_help() -> None:
     assert run(app, ["--version"]).output.strip() == f"ringbridge {__version__}"
     out = run(app, []).output
-    for command in ("init", "agent", "trunks", "numbers", "call", "calls"):
+    for command in ("init", "agent", "trunks", "numbers", "call", "calls", "connectors"):
         assert command in out
 
 
@@ -75,3 +75,14 @@ def test_unreachable_server_is_a_clear_error() -> None:
     r = run(app, ["agent", "list", "--server", "http://127.0.0.1:1"])
     assert r.exit_code == 1
     assert "can't reach the control plane at http://127.0.0.1:1" in r.output
+
+
+def test_connectors_list() -> None:
+    out = run(app, ["connectors", "list"])
+    assert out.exit_code == 0
+    assert "fake" in out.output
+    assert "calendar, crm, messaging" in out.output
+    listed = json.loads(run(app, ["connectors", "list", "--json"]).output)
+    assert {"id": "calcom", "kinds": ["calendar"]}.items() <= listed[0].items()
+    fake = next(f for f in listed if f["id"] == "fake")
+    assert {"id": "fake", "kinds": ["calendar", "crm", "messaging"]}.items() <= fake.items()

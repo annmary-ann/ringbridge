@@ -68,6 +68,13 @@ jobs:
       - name: Coverage summary
         if: always() && matrix.python == '3.12'
         run: uv run coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+      - name: A third-party connector installs, is discovered and passes the contract suite
+        run: |
+          # Installed like an outside package (not a workspace member); --no-deps because its
+          # one dependency, ringbridge-core, is already here and isn't on PyPI.
+          uv pip install --no-deps ./examples/connectors/ringbridge-connector-jsonfile
+          uv run --no-sync ringbridge connectors list | grep -q '^jsonfile'
+          uv run --no-sync pytest --no-cov examples/connectors/ringbridge-connector-jsonfile/tests
 
   stack:
     name: Dev stack
