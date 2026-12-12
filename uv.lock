@@ -2955,11 +2955,15 @@ name = "ringbridge-connectors"
 version = "0.0.0"
 source = { editable = "packages/ringbridge-connectors" }
 dependencies = [
+    { name = "httpx" },
     { name = "ringbridge-core" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "ringbridge-core", editable = "packages/ringbridge-core" }]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.29.0" },
+    { name = "ringbridge-core", editable = "packages/ringbridge-core" },
+]
 
 [[package]]
 name = "ringbridge-core"
