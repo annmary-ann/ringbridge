@@ -99,6 +99,7 @@ jobs:
           LIVEKIT_API_KEY: devkey
           LIVEKIT_API_SECRET: devsecret-devsecret-devsecret-devsecret
         run: |
+          set -o pipefail  # a missed budget must fail the step, not be hidden by tee
           sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends espeak-ng > /dev/null
           uv run python -m ringbridge_server serve --migrate > server.log 2>&1 &
           uv run python -m ringbridge_agent download-files > /dev/null
