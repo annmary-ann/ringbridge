@@ -5,6 +5,7 @@
       llm: { provider: fake, options: { reply: "Sure, which day?" } }
       tts: { provider: fake }
 
+`tone_hz: 440` makes the fake TTS audible (a tone), for the latency benchmark.
 `fail: true` makes one raise like an unreachable provider, to exercise fallbacks.
 """
 
@@ -21,7 +22,14 @@ _OPTIONS: dict[Kind, dict[str, Any]] = {
         "reply": {"type": "string", "description": "What it says, every time"},
         "delay_s": {"type": "number", "minimum": 0, "maximum": 60},
     },
-    "tts": {},
+    "tts": {
+        "tone_hz": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 4000,
+            "description": "Play a tone instead of silence, so a listener can hear it",
+        }
+    },
 }
 
 
@@ -47,7 +55,7 @@ class Fake(ProviderFactory):
             return impl.FakeLLM(
                 reply=str(o.get("reply", "OK.")), fail=fail, delay_s=float(o.get("delay_s", 0))
             )
-        return impl.FakeTTS(fail=fail)
+        return impl.FakeTTS(fail=fail, tone_hz=float(o.get("tone_hz", 0)))
 
 
 STT = Fake("stt")

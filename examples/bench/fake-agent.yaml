@@ -1,0 +1,26 @@
+# Latency benchmark agent on the `fake` providers: every model answers instantly, so what is left
+# is Ringbridge's and LiveKit's own cost (audio transport, VAD, turn-taking, orchestration).
+# CI runs it against a budget: docs/benchmarks/latency.md.
+apiVersion: ringbridge.dev/v1alpha1
+kind: Agent
+metadata:
+  name: bench-fake
+  description: Fake providers, for measuring the platform's overhead.
+spec:
+  language:
+    default: en-US
+  voice:
+    stt: { provider: fake, options: { text: "I would like to book an appointment." } }
+    llm: { provider: fake, options: { reply: "Sure, which day suits you?" } }
+    tts: { provider: fake, options: { tone_hz: 440 } }
+  persona: You are a benchmark agent.
+  disclosures:
+    greeting: Hi, this is an AI assistant and this call is recorded.
+  business:
+    timezone: UTC
+  graph:
+    start: chat
+    nodes:
+      chat:
+        goal: Answer every caller turn.
+        max_turns: 50

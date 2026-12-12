@@ -2994,12 +2994,22 @@ name = "ringbridge-sim"
 version = "0.0.0"
 source = { editable = "packages/ringbridge-sim" }
 dependencies = [
+    { name = "httpx" },
+    { name = "livekit" },
+    { name = "livekit-api" },
+    { name = "numpy" },
+    { name = "pyyaml" },
     { name = "ringbridge-agent" },
     { name = "ringbridge-core" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "httpx", specifier = ">=0.29.0" },
+    { name = "livekit", specifier = ">=1.2" },
+    { name = "livekit-api", specifier = ">=1.2" },
+    { name = "numpy", specifier = ">=2" },
+    { name = "pyyaml", specifier = ">=6.0" },
     { name = "ringbridge-agent", editable = "packages/ringbridge-agent" },
     { name = "ringbridge-core", editable = "packages/ringbridge-core" },
 ]
