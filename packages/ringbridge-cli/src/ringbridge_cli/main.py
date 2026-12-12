@@ -33,11 +33,16 @@ numbers_app = typer.Typer(
 )
 call_app = typer.Typer(help="Place test calls.", no_args_is_help=True)
 calls_app = typer.Typer(help="Call history and transcripts.", no_args_is_help=True)
+connectors_app = typer.Typer(
+    help="Connectors: the calendars, CRMs and messaging an agent's tools act on.",
+    no_args_is_help=True,
+)
 app.add_typer(agent_app, name="agent")
 app.add_typer(trunks_app, name="trunks")
 app.add_typer(numbers_app, name="numbers")
 app.add_typer(call_app, name="call")
 app.add_typer(calls_app, name="calls")
+app.add_typer(connectors_app, name="connectors")
 
 Server = Annotated[
     str,
@@ -426,6 +431,23 @@ def show_call(
             f"[{secs // 60:02d}:{secs % 60:02d}] {line['speaker'].capitalize()}: {line['text']}"
         )
     emit(call | {"transcript": transcript["lines"]}, "\n".join(lines), as_json)
+
+
+# ------------------------------------------------------------------ connectors
+
+
+@connectors_app.command("list")
+def list_connectors(as_json: Json = False) -> None:
+    """Connectors installed here (built-in and third-party), and what each can back."""
+    from ringbridge_core.connectors import Registry
+
+    try:
+        registry = Registry.discover()
+    except Exception as e:  # a broken third-party package must not hide the rest
+        fail(f"could not load connectors: {e}")
+    found = [{"id": f.id, "kinds": sorted(f.kinds), "description": f.description} for f in registry]
+    lines = [f"{c['id']:20} {', '.join(c['kinds']):25} {c['description']}" for c in found]
+    emit(found, "\n".join(lines) or "no connectors installed", as_json)
 
 
 def main() -> None:

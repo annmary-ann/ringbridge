@@ -6,6 +6,9 @@
         "business": {
           "$ref": "#/$defs/Business"
         },
+        "connectors": {
+          "$ref": "#/$defs/Connectors"
+        },
         "disclosures": {
           "$ref": "#/$defs/Disclosures"
         },
@@ -84,6 +87,74 @@
         "confirm_before"
       ],
       "title": "ConfirmBefore",
+      "type": "object"
+    },
+    "ConnectorRef": {
+      "additionalProperties": false,
+      "description": "Which connector backs a kind of tool, e.g. `calendar: { provider: google }` (ADR-0007).",
+      "properties": {
+        "options": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "description": "Connector settings. Secrets are never put here: name an environment variable instead (each connector documents which).",
+          "title": "Options",
+          "type": "object"
+        },
+        "provider": {
+          "description": "Connector id, e.g. fake, google, hubspot.",
+          "minLength": 1,
+          "title": "Provider",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider"
+      ],
+      "title": "ConnectorRef",
+      "type": "object"
+    },
+    "Connectors": {
+      "additionalProperties": false,
+      "properties": {
+        "calendar": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConnectorRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Backs the calendar.* tools."
+        },
+        "crm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConnectorRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Backs crm.* tools and call logging."
+        },
+        "messaging": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConnectorRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Backs message.send."
+        }
+      },
+      "title": "Connectors",
       "type": "object"
     },
     "Disclosures": {
@@ -201,6 +272,7 @@
       "title": "Graph",
       "type": "object"
     },
+    "JsonValue": {},
     "LLMRef": {
       "additionalProperties": false,
       "properties": {

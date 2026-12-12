@@ -17,6 +17,13 @@ dependencies = [
     "ringbridge-core",
 ]
 
+[project.optional-dependencies]
+# The contract suite connector authors run in their own tests (ringbridge_connectors.testing).
+testing = ["anyio>=4", "pytest>=8"]
+
+[project.entry-points."ringbridge.connectors"]
+fake = "ringbridge_connectors.fake:FAKE"
+
 [project.urls]
 Homepage = "https://github.com/annmary-ann/ringbridge"
 Issues = "https://github.com/annmary-ann/ringbridge/issues"

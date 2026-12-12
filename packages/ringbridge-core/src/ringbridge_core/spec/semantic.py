@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ringbridge_core.spec.issues import Issue, Path
 from ringbridge_core.spec.models import AgentSpec
-from ringbridge_core.spec.tools import BUILTIN_TOOLS, SIDE_EFFECT_TOOLS
+from ringbridge_core.spec.tools import BUILTIN_TOOLS, SIDE_EFFECT_TOOLS, TOOL_CONNECTOR
 
 # Names a follow-up `when` expression may use besides the agent's own outcome fields.
 FOLLOW_UP_VARIABLES = frozenset({"attempt", "direction", "duration_s"})
@@ -103,6 +103,13 @@ def check(agent: AgentSpec) -> list[Issue]:
                 warn(
                     (*npath, "tools", i),
                     f"{tool!r} has side effects; add a guardrail `confirm_before: {tool}`",
+                )
+            kind = TOOL_CONNECTOR.get(tool)
+            if kind and getattr(body.connectors, kind) is None:
+                warn(
+                    (*npath, "tools", i),
+                    f"{tool!r} needs a {kind} connector (spec.connectors.{kind}); without one the "
+                    "agent tells callers it can't do this yet",
                 )
 
         if node.action == "transfer" and "call.transfer" in node.tools:
