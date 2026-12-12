@@ -29,6 +29,10 @@ Settings come from `RINGBRIDGE_*` environment variables or `.env`:
 | `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | the dev stack's | Also accepted with a `RINGBRIDGE_` prefix |
 | `RINGBRIDGE_SIP_RECONCILE_INTERVAL_S` | `300` | How often LiveKit's SIP setup is checked against the database; `0` turns it off |
 | `RINGBRIDGE_AGENT_NAME` | `ringbridge` | LiveKit Agents worker name that dispatch rules send calls to |
+| `RINGBRIDGE_WEBHOOK_DISPATCH_INTERVAL_S` | `5` | How often pending webhook outbox rows are delivered; `0` turns the dispatcher loop off |
+| `RINGBRIDGE_WEBHOOK_MAX_ATTEMPTS` | `5` | Delivery attempts before a webhook row is dead-lettered |
+| `RINGBRIDGE_WEBHOOK_TIMEOUT_S` | `10` | Timeout for one webhook delivery attempt |
+| `RINGBRIDGE_WEBHOOK_BACKOFF_BASE_S` | `30` | First retry delay; doubles per attempt, capped at 1 hour |
 
 ## Health
 
@@ -173,6 +177,17 @@ Rebinding or pinning a number (`PATCH /v1/phone-numbers/{id}` with `agent_id` or
 `pinned_version`) applies to the next call; nothing restarts. Each number's current route is shown
 in `GET /v1/phone-numbers`. `caller.contact` is always `null` until contacts arrive (#35).
 
+## Outgoing webhooks
+
+Signed webhooks notify your own systems about `call.started`, `call.ended`, `call.analyzed` and
+`booking.created` events. Register endpoints under `/v1/webhook-endpoints` (URL, write-only
+signing secret, event subscriptions); deliveries are written to the **outbox** in the same
+transaction as the event itself and POSTed by the dispatcher with exponential-backoff retries.
+`call.started` and `call.ended` fire from worker event ingestion (and from LiveKit closing a
+call), `booking.created` from a successful `calendar.book` tool result, and `call.analyzed`
+from the post-call outcome (`enqueue_call_analyzed`). Signing, headers, retry policy and a
+receiver verification snippet: [webhooks.md](webhooks.md).
+
 ## Worker authentication
 
 Agent workers hold the shared `RINGBRIDGE_WORKER_TOKEN` and exchange it for a short-lived token:
@@ -197,6 +212,8 @@ answers 503.
 | `phone_numbers` | E.164 only, globally unique. Routes to an agent, optionally pinned to one version |
 | `calls` | `direction` (`inbound`, `outbound`, `web`) and `status` checked by constraints; one call per LiveKit room |
 | `call_events` | Append-only (`UPDATE` rejected); unique `(call_id, event_id)` makes ingestion idempotent |
+| `webhook_endpoints` | Delivery URL, write-only signing secret and event subscriptions per destination |
+| `outbox` | One row per pending webhook delivery (envelope, snapshotted URL/secret, `idem_key`, attempts, `next_attempt_at`); dead-lettered after the attempt limit |
 
 Every tenant table has `project_id`. Row-level security on it arrives with #46; until then all
 requests act on the default project.
