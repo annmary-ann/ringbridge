@@ -2955,6 +2955,7 @@ name = "ringbridge-connectors"
 version = "0.0.0"
 source = { editable = "packages/ringbridge-connectors" }
 dependencies = [
+    { name = "httpx" },
     { name = "ringbridge-core" },
 ]
 
@@ -2967,6 +2968,7 @@ testing = [
 [package.metadata]
 requires-dist = [
     { name = "anyio", marker = "extra == 'testing'", specifier = ">=4" },
+    { name = "httpx", specifier = ">=0.29.0" },
     { name = "pytest", marker = "extra == 'testing'", specifier = ">=8" },
     { name = "ringbridge-core", editable = "packages/ringbridge-core" },
 ]

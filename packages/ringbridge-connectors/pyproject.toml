@@ -14,6 +14,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
+    "httpx>=0.29.0",
     "ringbridge-core",
 ]
 
@@ -21,8 +22,10 @@ dependencies = [
 # The contract suite connector authors run in their own tests (ringbridge_connectors.testing).
 testing = ["anyio>=4", "pytest>=8"]
 
+# Built-in connectors (ADR-0007). Third parties register theirs the same way.
 [project.entry-points."ringbridge.connectors"]
 fake = "ringbridge_connectors.fake:FAKE"
+calcom = "ringbridge_connectors.calcom:CALCOM"
 
 [project.urls]
 Homepage = "https://github.com/annmary-ann/ringbridge"
