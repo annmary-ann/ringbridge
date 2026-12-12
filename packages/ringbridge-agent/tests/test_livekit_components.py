@@ -121,6 +121,11 @@ async def test_fake_stt_and_tts() -> None:
     frames = [ev.frame async for ev in voice.synthesize("Hello")]
     seconds = sum(f.samples_per_channel for f in frames) / voice.sample_rate
     assert seconds == pytest.approx(0.2, abs=0.05)  # 40 ms per character
+    assert not any(any(f.data) for f in frames)  # silence by default
+
+    tone = REGISTRY.get("tts", "fake").create(fake_ref("tts", tone_hz=440), ctx)
+    loud = [ev.frame async for ev in tone.synthesize("Hello")]
+    assert max(max(f.data) for f in loud) > 5000  # audible: a tone a listener can detect
 
 
 FAKE_VOICE: dict[str, Any] = {

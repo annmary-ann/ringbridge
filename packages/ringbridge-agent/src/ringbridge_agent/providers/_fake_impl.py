@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import array
 import asyncio
+import math
+import sys
 import uuid
 from typing import Any
 
@@ -90,15 +93,18 @@ class _FakeLLMStream(llm.LLMStream):
 
 
 class FakeTTS(tts.TTS[Any]):
-    """Silence, 40 ms per character, so the pipeline has real audio frames to play."""
+    """40 ms of audio per character, so the pipeline has real frames to play.
 
-    def __init__(self, *, fail: bool) -> None:
+    Silence by default; `tone_hz` makes it a tone a listener can hear (the latency benchmark).
+    """
+
+    def __init__(self, *, fail: bool, tone_hz: float = 0) -> None:
         super().__init__(
             capabilities=tts.TTSCapabilities(streaming=False),
             sample_rate=SAMPLE_RATE,
             num_channels=1,
         )
-        self.fail = fail
+        self.fail, self.tone_hz = fail, tone_hz
 
     @property
     def model(self) -> str:
@@ -127,5 +133,16 @@ class _FakeChunkedStream(tts.ChunkedStream):
             mime_type="audio/pcm",
         )
         samples = int(SAMPLE_RATE * 0.04 * max(len(self.input_text), 1))
-        output_emitter.push(b"\x00\x00" * samples)
+        output_emitter.push(pcm(samples, self._tts.tone_hz))
         output_emitter.flush()
+
+
+def pcm(samples: int, tone_hz: float, amplitude: int = 6000) -> bytes:
+    """16-bit mono audio: silence, or a sine tone at `tone_hz`."""
+    if not tone_hz:
+        return b"\x00\x00" * samples
+    step = 2 * math.pi * tone_hz / SAMPLE_RATE
+    tone = array.array("h", (int(amplitude * math.sin(step * i)) for i in range(samples)))
+    if sys.byteorder == "big":
+        tone.byteswap()
+    return tone.tobytes()

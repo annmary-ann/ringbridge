@@ -64,6 +64,7 @@ Phone ─SIP─► LiveKit SIP ─► Agent workers (STT → LLM → TTS, graph 
 
 - [Architecture](docs/architecture.md)
 - [Architecture decision records](docs/adr/)
+- [Latency benchmark](docs/benchmarks/latency.md): where the time between caller and agent goes
 
 ## Roadmap
 

@@ -92,6 +92,28 @@ jobs:
         env:
           RINGBRIDGE_REQUIRE_LIVEKIT: "1"
         run: uv run pytest -m livekit --no-cov packages/ringbridge-server
+      - name: Latency benchmark on fake providers, against the overhead budget
+        env:
+          RINGBRIDGE_WORKER_TOKEN: ci-worker-token
+          LIVEKIT_URL: ws://127.0.0.1:7880
+          LIVEKIT_API_KEY: devkey
+          LIVEKIT_API_SECRET: devsecret-devsecret-devsecret-devsecret
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends espeak-ng > /dev/null
+          uv run python -m ringbridge_server serve --migrate > server.log 2>&1 &
+          uv run python -m ringbridge_agent download-files > /dev/null
+          uv run python -m ringbridge_agent start > worker.log 2>&1 &
+          timeout 60 sh -c 'until curl -sf localhost:8088/healthz > /dev/null; do sleep 1; done'
+          timeout 120 sh -c 'until grep -q "registered worker" worker.log; do sleep 1; done'
+          # Budgets (docs/benchmarks/latency.md): the worker's own orchestration, and what the
+          # caller hears with instant models and default turn-taking.
+          uv run python -m ringbridge_sim bench examples/bench/fake-agent.yaml --runs 3 \
+            --out bench-fake.json --label "Fake providers (CI)" \
+            --budget orchestration_ms:100:200 --budget heard_ms:1200:1500 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Benchmark logs
+        if: always()
+        run: tail -n 60 server.log worker.log 2>/dev/null || true
       - name: Logs on failure
         if: failure()
         run: docker compose --profile sip logs --tail 200

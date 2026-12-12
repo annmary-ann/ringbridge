@@ -274,7 +274,7 @@ Target **p50 under 800 ms, p95 under 1300 ms** from the end of caller speech to 
 
 Techniques: stream everything, start TTS on the first clause, preload node prompts, keep tool calls under 300 ms or play a natural filler ("Let me check that…"). Speech-to-speech models are an optional engine ([ADR-0003](adr/0003-cascaded-pipeline-default.md)).
 
-Every stage is a span (§8), so regressions are visible per agent, language and provider.
+Every stage is a span (§8), so regressions are visible per agent, language and provider. Measured baseline and the CI budget: [benchmarks/latency.md](benchmarks/latency.md).
 
 ## 7. Quality: simulation and evals
 
