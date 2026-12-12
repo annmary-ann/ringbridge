@@ -134,10 +134,13 @@ natural. Use a GPU or hosted providers for real calls.
    that is a little slow. Agents that want snappier turns can set `voice.turn`. Lowering the
    defaults, or adding a turn-detector model (which can end a turn early when the sentence is
    clearly complete), is a follow-up to decide with real calls.
-3. **Audio transport is ~220–250 ms here.** That is two WebRTC legs through Docker Desktop's
-   network on Windows, plus jitter and output buffers. It is the number to re-measure on Linux
-   and on a cloud VM next to the SIP carrier; the architecture budgets 50–100 ms for network and
-   telephony.
+3. **Audio transport is ~220–250 ms, and not because of Docker Desktop.** CI's native Linux
+   runner (AMD EPYC, 4 vCPUs) measured 227 ms p50 too, with orchestration at 7 ms and the caller
+   hearing replies after 818 ms. With caller and LiveKit on the same machine, network time is
+   near zero, so this is buffering: WebRTC jitter buffers on both legs, the agent's audio output
+   queue, and the gap between the caller's last sample and the moment the worker's VAD marks
+   the end of speech. The architecture budgets 50–100 ms for network and telephony, so this
+   is the next thing to dig into: break it down per leg and see which buffers can shrink.
 4. **On CPU-only local models the models dominate everything else.** See the local results:
    they work, but a GPU or hosted providers are needed for natural conversation.
 
