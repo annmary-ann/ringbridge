@@ -6,7 +6,7 @@ set -euo pipefail
 
 OLLAMA_URL="${RINGBRIDGE_OLLAMA_URL:-http://localhost:11436}"
 SPEECH_URL="${RINGBRIDGE_SPEECH_URL:-http://localhost:8089}"
-LLM="${RINGBRIDGE_LOCAL_LLM:-qwen2.5:3b}"
+LLM="${RINGBRIDGE_LOCAL_LLM:-qwen3:4b-instruct}"
 STT="${RINGBRIDGE_LOCAL_STT:-Systran/faster-whisper-base}"
 TTS="${RINGBRIDGE_LOCAL_TTS:-speaches-ai/piper-en_US-amy-low}"
 VOICE="${RINGBRIDGE_LOCAL_VOICE:-amy}"

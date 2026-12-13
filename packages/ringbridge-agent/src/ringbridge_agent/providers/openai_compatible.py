@@ -135,13 +135,13 @@ class Ollama(OpenAICompatible):
 
     id = "ollama"
     requires_model = False
-    default_model = "qwen2.5:3b"
+    default_model = "qwen3:4b-instruct"
     default_timeout_s = 90.0
     default_retries = 0
 
     def __init__(self) -> None:
         super().__init__("llm")
-        self.description = "Free local LLM on Ollama (default qwen2.5:3b)"
+        self.description = "Free local LLM on Ollama (default qwen3:4b-instruct)"
 
     def base_url(self, ref: ProviderRef, ctx: BuildContext) -> str:
         root = ref.options.get("base_url") or _local_url(ctx, "RINGBRIDGE_OLLAMA_URL", 11436)
