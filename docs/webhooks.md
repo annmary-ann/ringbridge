@@ -26,10 +26,14 @@ Every delivery body is a JSON envelope:
 | `call.started` | The callee answered and the agent is on the line | `call_id`, `direction`, `status`, `from_number`, `to_number`, `livekit_room`, `trace_id`, `agent_version_id`, `phone_number_id`, timestamps, `end_reason` |
 | `call.ended` | The call finished (hangup, no answer, failure, or a LiveKit room closing) | The `call.started` fields plus `reason` |
 | `call.analyzed` | Post-call extraction wrote the call's outcome | `call_id`, `analysis` (the extracted fields, e.g. `outcome` and `summary`) |
-| `booking.created` | A `calendar.book` tool call succeeded on a call | `call_id`, `tool_call_id`, `tool_name`, `booking` (the connector's result) |
+| `booking.created` | A connector booked an appointment during a call (not emitted yet, see below) | `call_id`, `tool_call_id`, `tool_name`, `booking` |
 
 `call.analyzed` is enqueued by the post-call workflow when it runs; the enqueue helper is
 `ringbridge_server.webhooks.enqueue_call_analyzed`.
+
+`booking.created` is defined and can be subscribed to, but nothing emits it yet. Until
+connectors run inside calls (#95), a `calendar.book` tool can report success while only telling
+the caller it is not connected, so the event waits for a booking a connector actually made.
 
 ## Register an endpoint
 
@@ -51,6 +55,23 @@ curl -X POST localhost:8088/v1/webhook-endpoints -H 'content-type: application/j
 already queued for it: each outbox row snapshots the URL and secret at enqueue time, so rotate
 a secret only after pending deliveries have arrived or dead-lettered, or your receiver must
 accept the old secret until then.
+
+## Destinations
+
+Endpoint URLs come from API callers, so the control plane refuses to deliver to addresses that
+are not publicly routable: loopback, private ranges, link-local (including cloud metadata at
+`169.254.169.254`), shared/CGNAT, reserved and multicast addresses, IPv4 and IPv6.
+
+- `localhost` and non-public IP literals are rejected when an endpoint is registered or
+  updated (`422`).
+- Host names are checked on every delivery, against every address they resolve to, and the
+  connection goes to the address that was checked, so DNS rebinding cannot slip through. A
+  refused delivery is dead-lettered at once with `last_error` starting `blocked destination:`.
+- Redirects are never followed (a `3xx` is a failed attempt), and proxy settings from the
+  environment are ignored.
+
+To send webhooks to a receiver on your own machine during development, set
+`RINGBRIDGE_WEBHOOK_ALLOW_PRIVATE=true`. Leave it off anywhere else.
 
 ## Delivery and retries
 

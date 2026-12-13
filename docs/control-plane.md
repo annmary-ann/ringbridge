@@ -33,6 +33,7 @@ Settings come from `RINGBRIDGE_*` environment variables or `.env`:
 | `RINGBRIDGE_WEBHOOK_MAX_ATTEMPTS` | `5` | Delivery attempts before a webhook row is dead-lettered |
 | `RINGBRIDGE_WEBHOOK_TIMEOUT_S` | `10` | Timeout for one webhook delivery attempt |
 | `RINGBRIDGE_WEBHOOK_BACKOFF_BASE_S` | `30` | First retry delay; doubles per attempt, capped at 1 hour |
+| `RINGBRIDGE_WEBHOOK_ALLOW_PRIVATE` | `false` | Allow webhook delivery to loopback and private addresses (development only; see [webhooks.md](webhooks.md#destinations)) |
 
 ## Health
 
@@ -184,8 +185,9 @@ Signed webhooks notify your own systems about `call.started`, `call.ended`, `cal
 signing secret, event subscriptions); deliveries are written to the **outbox** in the same
 transaction as the event itself and POSTed by the dispatcher with exponential-backoff retries.
 `call.started` and `call.ended` fire from worker event ingestion (and from LiveKit closing a
-call), `booking.created` from a successful `calendar.book` tool result, and `call.analyzed`
-from the post-call outcome (`enqueue_call_analyzed`). Signing, headers, retry policy and a
+call), and `call.analyzed` from the post-call outcome (`enqueue_call_analyzed`).
+`booking.created` waits for connector bookings in calls (#95). Deliveries to loopback, private
+and other non-public addresses are refused. Signing, headers, retry policy and a
 receiver verification snippet: [webhooks.md](webhooks.md).
 
 ## Worker authentication

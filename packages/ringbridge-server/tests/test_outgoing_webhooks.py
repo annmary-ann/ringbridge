@@ -22,6 +22,7 @@ from livekit.protocol.models import Room
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
+from ringbridge_core.events import ToolResult
 from ringbridge_core.webhooks import SIGNATURE_HEADER, verify
 from ringbridge_server import webhooks, worker_auth
 from ringbridge_server.db import make_sessionmaker
@@ -211,37 +212,54 @@ async def test_subscription_filter_and_disabled_endpoints(
     assert len(receiver.events) == 1
 
 
-async def test_booking_created_from_a_successful_book_tool_result(
+async def test_a_book_tool_result_does_not_announce_a_booking(
     client: httpx.AsyncClient, engine: AsyncEngine
 ) -> None:
-    await _endpoint(client, events=["booking.created"])
+    """Until connectors run in calls (#95), `ok=true` can mean "tool not connected", so a
+    tool result alone must not produce `booking.created`."""
+    await _endpoint(client)
     receiver = Receiver()
     call_id = await _call(client)
     await _send(
         client,
         call_id,
-        _ev("s", 0, 0, "call.started"),
-        _ev(
-            "tr-bad",
-            1,
-            5,
-            "tool_result",
-            tool_call_id="x0",
-            name="calendar.book",
-            ok=False,
-            error="calendar down",
-        ),
         _ev(
             "tr-ok",
-            2,
+            0,
             6,
             "tool_result",
             tool_call_id="x1",
             name="calendar.book",
             ok=True,
-            result={"booking_id": "b-1", "slot": "2026-12-13T10:00:00+05:30"},
+            result="The calendar.book tool is not connected yet.",
         ),
     )
+    await _dispatch(engine, receiver)
+    assert receiver.events == []
+
+
+async def test_booking_created_from_the_enqueue_helper(
+    client: httpx.AsyncClient, engine: AsyncEngine
+) -> None:
+    """What #95 will call once a connector has really booked."""
+    await _endpoint(client, events=["booking.created"])
+    receiver = Receiver()
+    call_id = await _call(client)
+    result = ToolResult(
+        event_id="tr",
+        seq=0,
+        occurred_at=T0 + timedelta(seconds=6),
+        tool_call_id="x1",
+        name="calendar.book",
+        ok=True,
+        result={"booking_id": "b-1", "slot": "2026-12-13T10:00:00+05:30"},
+    )
+    maker = make_sessionmaker(engine)
+    async with maker() as session, session.begin():
+        call = await session.get(Call, uuid.UUID(call_id))
+        assert call is not None
+        assert await webhooks.enqueue_booking_created(session, call, result) == 1
+
     await _dispatch(engine, receiver)
     assert [e["type"] for e in receiver.events] == ["booking.created"]
     data = receiver.events[0]["data"]
@@ -249,6 +267,47 @@ async def test_booking_created_from_a_successful_book_tool_result(
     assert data["tool_call_id"] == "x1"
     assert data["booking"] == {"booking_id": "b-1", "slot": "2026-12-13T10:00:00+05:30"}
     assert receiver.events[0]["created_at"] == "2026-12-12T10:00:06Z"
+
+
+async def test_local_and_private_urls_are_refused_at_registration(
+    client: httpx.AsyncClient,
+) -> None:
+    for url in (
+        "http://localhost:8088/internal/calls",
+        "http://api.localhost/hook",
+        "http://127.0.0.1/hook",
+        "http://10.0.0.5/hook",
+        "http://169.254.169.254/latest/meta-data",
+        "http://[::1]/hook",
+    ):
+        r = await client.post("/v1/webhook-endpoints", json={"url": url, "secret": SECRET})
+        assert r.status_code == 422, url
+        assert "RINGBRIDGE_WEBHOOK_ALLOW_PRIVATE" in r.text
+
+    created = await _endpoint(client)
+    r = await client.patch(
+        f"/v1/webhook-endpoints/{created['id']}", json={"url": "http://192.168.1.1/hook"}
+    )
+    assert r.status_code == 422
+
+
+async def test_a_destination_that_turns_out_private_is_dead_lettered_unsent(
+    client: httpx.AsyncClient, engine: AsyncEngine
+) -> None:
+    """Names are checked when delivering; a refused destination is never retried."""
+    await _endpoint(client)
+    call_id = await _call(client)
+    await _send(client, call_id, _ev("s", 0, 0, "call.started"))
+    maker: async_sessionmaker[Any] = make_sessionmaker(engine)
+    async with maker() as session, session.begin():
+        row = (await session.scalars(select(OutboxEvent))).one()
+        row.url = "http://169.254.169.254/latest/meta-data"
+
+    report = await webhooks.dispatch_pending(maker)  # the real, guarded transport
+    assert (report.delivered, report.retried, report.dead) == (0, 0, 1)
+    row = (await _outbox(engine))[0]
+    assert row.status == "dead"
+    assert (row.last_error or "").startswith("blocked destination:")
 
 
 async def test_call_analyzed_from_the_enqueue_helper(

@@ -63,6 +63,9 @@ class Settings(BaseSettings):
     webhook_max_attempts: int = Field(default=5, ge=1, le=20)
     webhook_timeout_s: float = Field(default=10, gt=0)
     webhook_backoff_base_s: float = Field(default=30, ge=0)
+    # Deliver to loopback, private, link-local and other non-public addresses. Off by default
+    # (SSRF guard, see ringbridge_server.egress); turn on for a receiver on your own machine.
+    webhook_allow_private: bool = False
 
     @property
     def async_database_url(self) -> str:
