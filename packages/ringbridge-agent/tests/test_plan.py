@@ -29,7 +29,7 @@ def test_example_plan_uses_the_local_providers() -> None:
     assert p.locale == "en-IN"
     assert p.language == "en"
     assert [r.provider for r in p.stt] == ["speaches"]
-    assert [(r.provider, r.model, r.temperature) for r in p.llm] == [("ollama", "qwen2.5:3b", 0.3)]
+    assert [(r.provider, r.model, r.temperature) for r in p.llm] == [("ollama", "qwen3:4b-instruct", 0.3)]
     assert [(r.provider, r.voice) for r in p.tts] == [("speaches", "amy")]
     assert p.turn == TurnConfig()
     assert check(p, Registry.discover()) == []

@@ -35,7 +35,7 @@ spec:
 Unknown keys are errors everywhere, so a typo like `persnoa:` is caught instead of ignored.
 
 `voice` picks a provider for each stage (`stt`, `llm`, `tts`): a block like
-`{ provider: ollama, model: "qwen2.5:3b", options: {...} }`. `fallbacks` lists providers
+`{ provider: ollama, model: "qwen3:4b-instruct", options: {...} }`. `fallbacks` lists providers
 tried in order when one fails, and `turn` sets endpointing and interruptions. `overrides`
 replaces a stage's provider for one language. Providers, their options and the defaults are
 in [providers](providers.md).

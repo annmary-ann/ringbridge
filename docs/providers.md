@@ -24,12 +24,18 @@ Already run Ollama yourself? Skip the container's copy of the model: set
 
 | Part | Default | Size | Warm time on an 8-core laptop CPU |
 |---|---|---|---|
-| LLM | `qwen2.5:3b` | 1.9 GB | ~10–15 s for a short reply |
+| LLM | `qwen3:4b-instruct` | 2.5 GB | about twice `qwen2.5:3b`'s ~10–15 s for a short reply |
 | STT | `Systran/faster-whisper-base` | 145 MB | ~4 s per utterance |
 | TTS | `speaches-ai/piper-en_US-amy-low` | 60 MB | ~1.5 s per sentence |
 
 Measured on 26 Nov 2026 with other containers running, so treat the numbers as rough. The first
 request after starting is slower while each model loads.
+
+The default LLM was `qwen2.5:3b` until 13 Dec 2026. In text-mode runs of the dental example it
+rarely moved between graph steps and told callers they were booked without calling the booking
+tool; `qwen3:4b-instruct` followed the steps and called the tools with the right arguments (#95).
+On the same CPU, a short warm reply took about 3 s against 1.5 s for `qwen2.5:3b` (native
+Ollama, no tools in the prompt), so expect replies roughly twice as slow.
 
 These defaults are chosen to work, not to feel like a real call: a full turn takes several
 seconds on a CPU. That is fine for building and testing flows, tools and transcripts. For
@@ -44,7 +50,7 @@ agent's `voice` section:
 | Variable | Try | Why |
 |---|---|---|
 | `RINGBRIDGE_LOCAL_LLM` | `qwen2.5:7b`, `llama3.1:8b` | Better answers and tool use; slower and more memory |
-| | `qwen2.5:1.5b` | Faster; weaker at tools |
+| | `qwen2.5:3b` | About twice as fast; often skips graph steps and claims bookings it didn't make |
 | `RINGBRIDGE_LOCAL_STT` | `Systran/faster-whisper-small` | More accurate, ~2–3x slower |
 | | `Systran/faster-whisper-base.en` | English only, a little faster |
 | | `smcproject/vegam-whisper-medium-ml` | Malayalam |
@@ -61,7 +67,7 @@ lists what is installed. The built-ins:
 
 | `provider:` | Stages | What it is |
 |---|---|---|
-| `ollama` | llm | Local LLM. Default model `qwen2.5:3b`, server `RINGBRIDGE_OLLAMA_URL` or `http://localhost:11436` |
+| `ollama` | llm | Local LLM. Default model `qwen3:4b-instruct`, server `RINGBRIDGE_OLLAMA_URL` or `http://localhost:11436` |
 | `speaches` | stt, tts | Local speech. Defaults `Systran/faster-whisper-base` and `speaches-ai/piper-en_US-amy-low` (voice `amy`), server `RINGBRIDGE_SPEECH_URL` or `http://localhost:8089` |
 | `openai-compatible` | stt, llm, tts | Any OpenAI-style API; needs `model`, and usually `options.base_url` |
 | `fake` | stt, llm, tts | Scripted and instant, for tests: `options: { text, reply, fail }` |

@@ -13,7 +13,7 @@ spec:
   # Free local models from `uv run poe up-local` (docs/providers.md).
   voice:
     stt: {{ provider: speaches, model: Systran/faster-whisper-base }}
-    llm: {{ provider: ollama, model: "qwen2.5:3b", temperature: 0.3 }}
+    llm: {{ provider: ollama, model: "qwen3:4b-instruct", temperature: 0.3 }}
     tts: {{ provider: speaches, model: speaches-ai/piper-en_US-amy-low, voice: amy }}
 
   persona: |

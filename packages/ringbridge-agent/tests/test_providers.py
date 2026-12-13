@@ -174,7 +174,7 @@ def test_local_presets_default_to_the_dev_stack() -> None:
     ctx = BuildContext()
     ollama, stt, tts = Ollama(), Speaches("stt"), Speaches("tts")
     assert ollama.base_url(LLMRef(provider="ollama"), ctx) == "http://localhost:11436/v1"
-    assert ollama.model(LLMRef(provider="ollama")) == "qwen2.5:3b"
+    assert ollama.model(LLMRef(provider="ollama")) == "qwen3:4b-instruct"
     assert stt.model(ProviderRef(provider="speaches")) == "Systran/faster-whisper-base"
     assert tts.model(ProviderRef(provider="speaches")) == "speaches-ai/piper-en_US-amy-low"
     assert tts.voice(ProviderRef(provider="speaches")) == "amy"
