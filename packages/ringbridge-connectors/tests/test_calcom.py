@@ -20,6 +20,7 @@ import pytest
 
 from ringbridge_connectors.calcom import (
     BOOKINGS_API_VERSION,
+    BOOKINGS_LIST_API_VERSION,
     CALCOM,
     SLOTS_API_VERSION,
     CalComCalendar,
@@ -61,6 +62,8 @@ class FakeCalCom:
         self.fail_status = fail_status
         self.bookings_made = 0
         self._next_number = 0
+        # What GET /v2/bookings lists: every booking created, as Cal.com stores it.
+        self.stored: list[dict[str, Any]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -75,6 +78,8 @@ class FakeCalCom:
             self.bookings_made += 1
             body = json.loads(request.content)
             return httpx.Response(201, json={"status": "success", "data": self._booking(body)})
+        if path == "/v2/bookings" and request.method == "GET":
+            return httpx.Response(200, json=self._list(request))
         parts = path.split("/")
         if len(parts) == 5 and parts[2] == "bookings" and parts[4] == "reschedule":
             body = json.loads(request.content)
@@ -121,7 +126,7 @@ class FakeCalCom:
         self._next_number += 1
         number = self._next_number
         start = datetime.fromisoformat(str(body["start"]).replace("Z", "+00:00"))
-        return {
+        booking: dict[str, Any] = {
             "id": 40 + number,
             "uid": f"uid-{number}",
             "title": "Ringbridge contract test",
@@ -131,6 +136,34 @@ class FakeCalCom:
             "eventTypeId": body.get("eventTypeId", 123),
             "location": "https://cal.com/video/ringbridge",
             "attendees": [],
+            "metadata": body.get("metadata", {}),
+        }
+        self.stored.append(booking)
+        return booking
+
+    def _list(self, request: httpx.Request) -> dict[str, Any]:
+        """GET /v2/bookings with the filters the connector uses, one booking per page so
+        the connector's pagination is exercised."""
+        q = request.url.params
+
+        def at(value: str) -> datetime:
+            return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+        def keep(b: dict[str, Any]) -> bool:
+            if "eventTypeId" in q and str(b["eventTypeId"]) != q["eventTypeId"]:
+                return False
+            if "afterStart" in q and at(b["start"]) < at(q["afterStart"]):
+                return False
+            return not ("beforeEnd" in q and at(b["end"]) > at(q["beforeEnd"]))
+
+        matching = [b for b in self.stored if keep(b)]
+        offset = int(q.get("cursor", "0"))
+        page = matching[offset : offset + 1]
+        more = offset + 1 < len(matching)
+        return {
+            "status": "success",
+            "data": page,
+            "pagination": {"nextCursor": str(offset + 1) if more else None, "hasMore": more},
         }
 
     def count(self, method: str, suffix: str) -> int:
@@ -249,7 +282,12 @@ def test_book_posts_attendee_event_type_and_idem_metadata() -> None:
     assert appt.id == "uid-1"
     assert appt.status == "booked"
     assert (appt.service, appt.notes) == ("Intro call", "first visit")
-    (request,) = fake.requests
+    lookup, request = fake.requests
+    assert lookup.method == "GET"
+    assert lookup.headers["cal-api-version"] == BOOKINGS_LIST_API_VERSION
+    assert lookup.url.params["attendeeEmail"] == "asha@example.com"
+    assert "eventTypeId" not in lookup.url.params  # a slug-configured event type
+    assert request.method == "POST"
     assert request.headers["cal-api-version"] == BOOKINGS_API_VERSION
     body = json.loads(request.content)
     assert body["start"] == "2030-01-06T09:00:00Z"
@@ -299,7 +337,43 @@ def test_idempotent_replays_do_not_call_calcom_twice() -> None:
     assert fake.requests[-1].url.path == "/v2/bookings/uid-2/cancel"
 
 
-def test_a_second_booking_of_a_taken_time_conflicts_without_a_request() -> None:
+def test_a_book_retried_after_a_restart_finds_the_first_booking() -> None:
+    """A new connector (a restarted worker) has no memory, but Cal.com has the key."""
+    fake = FakeCalCom()
+    other = BookingRequest(
+        start=BOOK_START + timedelta(hours=1),
+        duration_min=30,
+        attendee=Attendee(name="Ravi Menon", phone="+919812345678"),
+    )
+    request = BookingRequest(start=BOOK_START, duration_min=30, attendee=ATTENDEE)
+
+    async def book(req: BookingRequest, key: str) -> Appointment:
+        cal = _connector(fake)
+        try:
+            return await cal.book(req, idem_key=key)
+        finally:
+            await cal.aclose()
+
+    async def main() -> None:
+        await book(other, "call-1:book")  # someone else, same day
+        first = await book(request, "call-2:book")
+        retried = await book(request, "call-2:book")  # fresh connector, same key
+        assert retried.id == first.id
+        assert retried.start == first.start
+        fresh = await book(  # same person and slot, a different key: a new booking
+            request.model_copy(update={"start": BOOK_START + timedelta(hours=2)}), "call-3:book"
+        )
+        assert fresh.id not in (first.id, retried.id)
+
+    _run(main())
+    assert fake.bookings_made == 3
+    looked_up = [r for r in fake.requests if r.method == "GET"]
+    assert all(r.url.params["eventTypeId"] == "123" for r in looked_up)
+    # The fake lists one booking per page; the retry walked the pages to find its key.
+    assert any("cursor" in r.url.params for r in looked_up)
+
+
+def test_a_second_booking_of_a_taken_time_conflicts_without_booking() -> None:
     fake = FakeCalCom()
 
     async def main() -> None:
