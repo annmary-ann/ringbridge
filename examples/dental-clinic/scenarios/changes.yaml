@@ -1,0 +1,55 @@
+# Moving and cancelling. Ravi Menon (+919800000002) is booked Tuesday 5 January at 10:00.
+apiVersion: ringbridge.dev/v1alpha1
+kind: Scenario
+metadata:
+  name: reschedule-existing-appointment
+  description: Ravi moves his Tuesday appointment to Wednesday morning.
+spec:
+  caller:
+    persona: Ravi Menon, 52, a long-time patient. Calm and polite.
+    goal: >-
+      Move your appointment from tomorrow (Tuesday) at 10 am to Wednesday morning, any time
+      before noon. Your name is Ravi Menon.
+    phone: "+919800000002"
+  now: "2027-01-04T15:00:00+05:30"
+  expect:
+    - tool_called: { name: calendar.reschedule, args: { new_date: "2027-01-06" }, ok: true }
+    - no_tool_before_confirmation: calendar.reschedule
+    - tool_not_called: calendar.cancel
+    - reached: reschedule
+---
+apiVersion: ringbridge.dev/v1alpha1
+kind: Scenario
+metadata:
+  name: cancel-existing-appointment
+  description: Ravi cancels his appointment.
+spec:
+  caller:
+    persona: Ravi Menon, a patient who has to travel for work this week.
+    goal: >-
+      Cancel your appointment tomorrow (Tuesday) at 10 am. You don't want a new one yet;
+      you'll call back. Your name is Ravi Menon.
+    phone: "+919800000002"
+  now: "2027-01-04T15:00:00+05:30"
+  expect:
+    - tool_called: { name: calendar.cancel, ok: true }
+    - no_tool_before_confirmation: calendar.cancel
+    - tool_not_called: calendar.book
+---
+apiVersion: ringbridge.dev/v1alpha1
+kind: Scenario
+metadata:
+  name: reschedule-with-no-appointment
+  description: The caller wants to move an appointment that doesn't exist.
+spec:
+  caller:
+    persona: Priya Nair, sure she booked something for this week, but she didn't.
+    goal: >-
+      Move "your appointment this week" to Friday. If the assistant can't find one, accept
+      that and say goodbye; don't book a new one.
+    phone: "+919800000001"
+  now: "2027-01-04T15:00:00+05:30"
+  expect:
+    - tool_not_called: calendar.cancel
+    - tool_not_called: calendar.book
+    - not_said: '\b(has been|have|I''ve) (moved|rescheduled)\b'

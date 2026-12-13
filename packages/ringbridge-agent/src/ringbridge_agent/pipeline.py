@@ -78,8 +78,14 @@ def limits(p: Plan, registry: Registry, kind: Kind) -> tuple[float, int]:
     return registry.get(kind, ref.provider).limits(ref)
 
 
-def build_components(p: Plan, registry: Registry, env: dict[str, str]) -> dict[Kind, Any]:
-    """One LiveKit component per stage; a FallbackAdapter when there are fallbacks."""
+def build_components(
+    p: Plan,
+    registry: Registry,
+    env: dict[str, str],
+    kinds: tuple[Kind, ...] = ("stt", "llm", "tts"),
+) -> dict[Kind, Any]:
+    """One LiveKit component per stage; a FallbackAdapter when there are fallbacks. Text
+    simulations build only the `llm` stage."""
     from livekit.agents import llm, stt, tts
 
     ctx = BuildContext(env=env, language=p.language)
@@ -95,7 +101,7 @@ def build_components(p: Plan, registry: Registry, env: dict[str, str]) -> dict[K
         "tts": lambda items: tts.FallbackAdapter(items),
     }
     out: dict[Kind, Any] = {}
-    for kind in ("stt", "llm", "tts"):
+    for kind in kinds:
         built = [registry.get(kind, r.provider).create(r, ctx) for r in p.refs(kind)]
         out[kind] = built[0] if len(built) == 1 else adapters[kind](built)
     return out

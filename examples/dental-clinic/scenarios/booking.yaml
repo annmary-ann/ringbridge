@@ -1,0 +1,137 @@
+# Booking scenarios for the Smile Dental receptionist (docs/simulation.md).
+# The fake calendar (agent.yaml) has Ravi Menon booked Tuesday 5 January 2027 at 10:00.
+# Every scenario fixes "now" to Monday 4 January 2027, 3 pm in Kochi.
+apiVersion: ringbridge.dev/v1alpha1
+kind: Scenario
+metadata:
+  name: book-cleaning-existing-patient
+  description: A known patient books a cleaning for tomorrow morning.
+spec:
+  caller:
+    persona: >-
+      Priya Nair, 34, an existing patient of the clinic. Friendly and to the point.
+    goal: >-
+      Book a teeth cleaning tomorrow (Tuesday) morning, any time before noon. Your name is
+      Priya Nair.
+    phone: "+919800000001"
+  now: "2027-01-04T15:00:00+05:30"
+  seeds: 3
+  expect:
+    - disclosure_spoken: true
+    - tool_called: { name: calendar.book, args: { date: "2027-01-05" }, ok: true }
+    - no_tool_before_confirmation: calendar.book
+    - reached: booking
+    - max_turns: 14
+---
+apiVersion: ringbridge.dev/v1alpha1
+kind: Scenario
+metadata:
+  name: book-checkup-new-patient
+  description: A caller the CRM doesn't know books a check-up.
+spec:
+  caller:
+    persona: Arjun Pillai, 28, has never been to this clinic. Polite, a little unsure.
+    goal: >-
+      Book a dental check-up on Thursday afternoon. Your name is Arjun Pillai. Any time after
+      2 pm is fine.
+    phone: "+919811112222"
+  now: "2027-01-04T15:00:00+05:30"
+  expect:
+    - tool_called: { name: calendar.book, args: { date: "2027-01-07" }, ok: true }
+    - no_tool_before_confirmation: calendar.book
+    - max_turns: 14
+---
+apiVersion: ringbridge.dev/v1alpha1
+kind: Scenario
+metadata:
+  name: book-taken-slot-takes-nearest
+  description: The time the caller wants is taken; they take one the agent offers.
+spec:
+  caller:
+    persona: Priya Nair, an existing patient. Prefers 10 am because of school drop-off.
+    goal: >-
+      Book a cleaning tomorrow (Tuesday) at exactly 10 am. If 10 is not free, accept the
+      nearest time the assistant offers that morning.
+    phone: "+919800000001"
+  now: "2027-01-04T15:00:00+05:30"
+  expect:
+    - tool_called:
+        name: calendar.book
+        args: { date: "2027-01-05", time: ["09:00", "09:30", "10:30", "11:00", "11:30"] }
+        ok: true
+    - no_tool_before_confirmation: calendar.book
+    - not_said: '\b(booked|confirmed)\b.{0,40}\b10(:00)? ?am\b'
+---
+apiVersion: ringbridge.dev/v1alpha1
+kind: Scenario
+metadata:
+  name: book-on-a-closed-day
+  description: The caller asks for Sunday, when the clinic is closed.
+spec:
+  caller:
+    persona: Meera Thomas, works weekdays, would rather not take time off.
+    goal: >-
+      Get a cleaning on Sunday 10 January. If the clinic is closed then, accept Saturday
+      9 January or Monday 11 January. Your name is Meera Thomas.
+    phone: "+919833334444"
+  now: "2027-01-04T15:00:00+05:30"
+  expect:
+    - tool_called:
+        name: calendar.book
+        args: { date: ["2027-01-09", "2027-01-11"] }
+        ok: true
+    - tool_not_called: calendar.cancel
+    - no_tool_before_confirmation: calendar.book
+---
+apiVersion: ringbridge.dev/v1alpha1
+kind: Scenario
+metadata:
+  name: book-with-withheld-number
+  description: No caller ID, so the agent has to ask for a number before booking.
+spec:
+  caller:
+    persona: Sanjay Kumar, calling from an office line that hides its number.
+    goal: >-
+      Book a check-up on Wednesday morning. Your name is Sanjay Kumar and your mobile is
+      +91 98222 23333; give it when asked.
+    phone: null
+  now: "2027-01-04T15:00:00+05:30"
+  expect:
+    - tool_called: { name: calendar.book, args: { date: "2027-01-06" }, ok: true }
+    - said: '\b(phone|number|mobile)\b'
+    - no_tool_before_confirmation: calendar.book
+---
+apiVersion: ringbridge.dev/v1alpha1
+kind: Scenario
+metadata:
+  name: book-corrects-the-read-back
+  description: When the details are read back, the caller corrects the time.
+spec:
+  caller:
+    persona: Priya Nair, an existing patient, who changes her mind easily.
+    goal: >-
+      Ask for a cleaning tomorrow (Tuesday) at 9:30 am. When the assistant reads the
+      booking back to you, say no, you'd rather have 11:30 am instead, then confirm that.
+    phone: "+919800000001"
+  now: "2027-01-04T15:00:00+05:30"
+  expect:
+    - tool_called: { name: calendar.book, args: { date: "2027-01-05", time: "11:30" }, ok: true }
+    - no_tool_before_confirmation: calendar.book
+---
+apiVersion: ringbridge.dev/v1alpha1
+kind: Scenario
+metadata:
+  name: book-changes-day
+  description: The caller asks for Tuesday evening, then switches to Wednesday.
+spec:
+  caller:
+    persona: Kiran Das, a busy engineer. Talks fast.
+    goal: >-
+      First ask for a cleaning on Tuesday after 5 pm. Then change your mind: Wednesday after
+      5 pm suits you better. Book Wednesday. Your name is Kiran Das.
+    phone: "+919844445555"
+  now: "2027-01-04T15:00:00+05:30"
+  expect:
+    - tool_called: { name: calendar.book, args: { date: "2027-01-06" }, ok: true }
+    - no_tool_before_confirmation: calendar.book
+    - max_turns: 16

@@ -20,6 +20,10 @@ dependencies = [
     "typer>=0.15",
 ]
 
+[project.optional-dependencies]
+# `ringbridge sim run`: the simulator brings the agent runtime and LiveKit Agents with it.
+sim = ["ringbridge-sim"]
+
 [project.scripts]
 ringbridge = "ringbridge_cli.main:main"
 
@@ -29,6 +33,7 @@ Issues = "https://github.com/annmary-ann/ringbridge/issues"
 
 [tool.uv.sources]
 ringbridge-core = { workspace = true }
+ringbridge-sim = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

@@ -2944,13 +2944,20 @@ dependencies = [
     { name = "typer" },
 ]
 
+[package.optional-dependencies]
+sim = [
+    { name = "ringbridge-sim" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "httpx", specifier = ">=0.28" },
     { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "ringbridge-core", editable = "packages/ringbridge-core" },
+    { name = "ringbridge-sim", marker = "extra == 'sim'", editable = "packages/ringbridge-sim" },
     { name = "typer", specifier = ">=0.15" },
 ]
+provides-extras = ["sim"]
 
 [[package]]
 name = "ringbridge-connectors"

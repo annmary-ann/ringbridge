@@ -146,6 +146,7 @@ class GraphRuntime:
         hooks: Hooks | None = None,
         now: Callable[[], datetime] | None = None,
         caller: str | None = None,
+        watch_silence: bool = True,
     ) -> None:
         self.spec = spec
         self.caller = caller  # caller ID in E.164, when known
@@ -157,6 +158,8 @@ class GraphRuntime:
         self._session: AgentSession[Any] | None = None
         self._tasks: set[asyncio.Task[None]] = set()
         self.silence = SilenceWatch(self.silence_timeout_s, self._reprompt, self._silent_goodbye)
+        if not watch_silence:  # text simulations: the simulated caller's think time isn't silence
+            self.silence.stop()
 
     # ---------------------------------------------------------------- session
 
