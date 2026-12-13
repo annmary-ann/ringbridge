@@ -56,6 +56,7 @@ def create_app(settings: Settings | None = None, *, sip: SipControl | None = Non
                     max_attempts=settings.webhook_max_attempts,
                     timeout_s=settings.webhook_timeout_s,
                     backoff_base_s=settings.webhook_backoff_base_s,
+                    allow_private=settings.webhook_allow_private,
                 )
             )
         yield

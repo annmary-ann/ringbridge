@@ -18,7 +18,6 @@ from ringbridge_core.events import (
     CallEvent,
     CallStarted,
     EventBatch,
-    ToolResult,
     TranscriptLine,
     Turn,
     build_transcript,
@@ -349,8 +348,6 @@ async def ingest_events(
             call.end_reason = e.reason
             call.started_at = call.started_at or e.occurred_at
             await webhooks.enqueue_call_ended(session, call, e)
-        if isinstance(e, ToolResult) and e.name == webhooks.BOOKING_TOOL and e.ok:
-            await webhooks.enqueue_booking_created(session, call, e)
 
     duplicates = [e.event_id for e in batch.events if e.event_id not in inserted]
     return IngestResult(accepted=len(inserted), duplicates=duplicates, status=call.status)

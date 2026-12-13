@@ -30,11 +30,10 @@ from ringbridge_core.webhooks import (
     new_envelope,
     signature_headers,
 )
+from ringbridge_server import egress
 from ringbridge_server.models import Call, OutboxEvent, WebhookEndpoint
 
 log = logging.getLogger("ringbridge.webhooks")
-
-BOOKING_TOOL = "calendar.book"
 
 DEFAULT_MAX_ATTEMPTS = 5
 DEFAULT_TIMEOUT_S = 10.0
@@ -158,7 +157,13 @@ async def enqueue_call_ended_by_server(session: AsyncSession, call: Call) -> int
 
 
 async def enqueue_booking_created(session: AsyncSession, call: Call, result: ToolResult) -> int:
-    """`booking.created` for a successful `calendar.book` tool result on a call."""
+    """`booking.created` for a booking made on a call.
+
+    Not called yet. Ingestion used to call it for any successful `calendar.book` tool result,
+    but before connectors are wired into calls (#95) a "successful" result can be the runtime
+    saying the tool is not connected, which would announce a booking that never happened.
+    #95 calls this from the connector's `Appointment` once the booking really exists.
+    """
     data: dict[str, Any] = {
         "call_id": str(call.id),
         "tool_call_id": result.tool_call_id,
@@ -215,9 +220,13 @@ async def dispatch_pending(
     timeout_s: float = DEFAULT_TIMEOUT_S,
     backoff_base_s: float = DEFAULT_BACKOFF_BASE_S,
     batch_size: int = BATCH_SIZE,
+    allow_private: bool = False,
 ) -> DispatchReport:
     """Deliver every due outbox row once. Rows are claimed with `FOR UPDATE SKIP LOCKED`, so
-    several dispatchers can run at once without delivering the same row twice concurrently."""
+    several dispatchers can run at once without delivering the same row twice concurrently.
+
+    Without a `transport`, deliveries go through `egress.guarded_transport`, which refuses
+    non-public destinations unless `allow_private`; a refused row is dead-lettered at once."""
     current = now or datetime.now(UTC)
     report = DispatchReport()
     async with maker() as session, session.begin():
@@ -235,6 +244,8 @@ async def dispatch_pending(
         )
         if not rows:
             return report
+        if transport is None:
+            transport = egress.guarded_transport(allow_private=allow_private)
         async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
             for row in rows:
                 await _deliver(client, row, current, report, max_attempts, backoff_base_s)
@@ -275,6 +286,17 @@ async def _deliver(
         error = f"HTTP {response.status_code}"
     except httpx.HTTPError as e:
         error = f"{type(e).__name__}: {e}"
+    except egress.BlockedDestinationError as e:
+        # Retrying cannot help: the destination is refused, not unreachable.
+        row.attempts += 1
+        row.last_error = f"blocked destination: {e}"[:2000]
+        row.status = "dead"
+        report.dead += 1
+        log.warning(
+            "webhook destination blocked",
+            extra={"event_id": envelope.id, "event_type": envelope.type, "error": str(e)},
+        )
+        return
     row.attempts += 1
     row.last_error = error[:2000] if error else None
     if row.attempts >= max_attempts:
@@ -302,6 +324,7 @@ async def run_forever(
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
     timeout_s: float = DEFAULT_TIMEOUT_S,
     backoff_base_s: float = DEFAULT_BACKOFF_BASE_S,
+    allow_private: bool = False,
 ) -> None:
     """Dispatch now, then every `interval_s`. Failures are logged; the loop keeps going."""
     while True:
@@ -311,6 +334,7 @@ async def run_forever(
                 max_attempts=max_attempts,
                 timeout_s=timeout_s,
                 backoff_base_s=backoff_base_s,
+                allow_private=allow_private,
             )
         except Exception:
             log.exception("webhook dispatch failed")

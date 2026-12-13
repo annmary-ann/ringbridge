@@ -16,7 +16,8 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr
 from sqlalchemy import select
 
 from ringbridge_core.webhooks import WebhookEventType
-from ringbridge_server.api.deps import ProjectDep, SessionDep
+from ringbridge_server import egress
+from ringbridge_server.api.deps import ProjectDep, SessionDep, SettingsDep
 from ringbridge_server.models import WebhookEndpoint
 
 router = APIRouter(prefix="/v1/webhook-endpoints", tags=["webhooks"])
@@ -78,11 +79,26 @@ async def _endpoint_or_404(
     return endpoint
 
 
+def _refuse_local(url: str, settings: SettingsDep) -> None:
+    """Fail fast on `localhost` and non-public IP literals; names are checked on delivery."""
+    if settings.webhook_allow_private:
+        return
+    if (problem := egress.literal_problem(url)) is not None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"url refused: {problem} (set RINGBRIDGE_WEBHOOK_ALLOW_PRIVATE=true for local use)",
+        )
+
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_endpoint(
-    body: WebhookEndpointCreate, session: SessionDep, project_id: ProjectDep
+    body: WebhookEndpointCreate,
+    session: SessionDep,
+    project_id: ProjectDep,
+    settings: SettingsDep,
 ) -> WebhookEndpointOut:
     """Register a destination for outgoing webhooks. The secret is stored, never returned."""
+    _refuse_local(body.url, settings)
     endpoint = WebhookEndpoint(
         project_id=project_id,
         url=body.url,
@@ -123,10 +139,12 @@ async def update_endpoint(
     body: WebhookEndpointUpdate,
     session: SessionDep,
     project_id: ProjectDep,
+    settings: SettingsDep,
 ) -> WebhookEndpointOut:
     """Change the URL, secret, subscriptions or enabled flag. Unset fields stay as they are."""
     endpoint = await _endpoint_or_404(session, project_id, endpoint_id)
     if body.url is not None:
+        _refuse_local(body.url, settings)
         endpoint.url = body.url
     if body.secret is not None:
         endpoint.signing_secret = body.secret.get_secret_value()
