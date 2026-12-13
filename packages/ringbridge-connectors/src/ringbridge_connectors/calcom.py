@@ -21,15 +21,18 @@ or directly in Python:
     appt = await cal.book(BookingRequest(start=slots[0].start, attendee=...),
                           idem_key=call_id + ":book")
 
-Cal.com has no idempotency-key support, so this connector deduplicates side effects itself:
-a repeat `book`/`reschedule`/`cancel` with the same `idem_key` in this process returns the
-first result without calling Cal.com again, and the key is also stored in the booking's
-Cal.com `metadata` so a duplicate created another way is recognisable in the Cal.com UI.
-That covers the outbox dispatcher's retry-within-a-process case (ADR-0010); a dispatcher
-that restarts between retries can still double-book, which is a Cal.com limitation, not
-one we can paper over here.
+Cal.com has no idempotency-key support, so this connector deduplicates side effects itself.
+`book` stores the key in the booking's Cal.com `metadata` (`ringbridge_idem_key`), and before
+creating a booking it lists the bookings around the requested start (narrowed by event type id
+and attendee email when it has them) and returns the one carrying the same key, if any. So a
+retry after a restart, or from another worker, finds the first booking instead of making a
+second one (ADR-0010). Within a process, replays are answered from memory without a request.
+Two attempts with the same key running at the same moment can still both book; the outbox
+dispatcher (ADR-0010, #24) runs one attempt per row at a time, so retries do not race.
 
-Cal.com has no endpoint to look appointments up by phone or email, and rescheduling through
+`reschedule` and `cancel` replays are deduplicated in memory only (see below).
+
+Cal.com can list bookings by attendee email but not by phone, and rescheduling through
 Cal.com creates a *new* booking (a new uid). This connector therefore keeps the bookings it
 made in this process and answers `find_appointments` from that record, filters `availability`
 for times it has booked, and keeps the Ringbridge appointment id stable across a reschedule
@@ -71,6 +74,11 @@ from ringbridge_core.spec.models import ConnectorRef
 DEFAULT_BASE_URL = "https://api.cal.com/v2"
 SLOTS_API_VERSION = "2024-09-04"
 BOOKINGS_API_VERSION = "2026-02-25"
+# Listing bookings pins a newer version than creating them (Cal.com docs, GET /v2/bookings).
+BOOKINGS_LIST_API_VERSION = "2026-05-01"
+IDEM_METADATA_KEY = "ringbridge_idem_key"
+# How many pages of 100 bookings the idempotency lookup reads before giving up.
+LOOKUP_MAX_PAGES = 5
 DEFAULT_API_KEY_ENV = "RINGBRIDGE_CALCOM_API_KEY"
 
 
@@ -232,6 +240,8 @@ class CalComCalendar:
         _require_idem_key(idem_key)
         if (cached := self._done.get(("book", idem_key))) is not None:
             return cached
+        if (earlier := await self._booked_with_key(request, idem_key)) is not None:
+            return earlier
         if self._busy(request.start, request.end):
             raise ConflictError("that time is already taken")
         fields: dict[str, Any] = {}
@@ -243,7 +253,7 @@ class CalComCalendar:
             "start": _iso(request.start),
             "attendee": _attendee_body(request.attendee, self._timezone),
             "lengthInMinutes": request.duration_min,
-            "metadata": {"ringbridge_idem_key": idem_key},
+            "metadata": {IDEM_METADATA_KEY: idem_key},
             **self._event_type_params(),
         }
         if fields:
@@ -342,6 +352,50 @@ class CalComCalendar:
         self._done[(op, idem_key)] = cancelled
         return cancelled
 
+    async def _booked_with_key(self, request: BookingRequest, idem_key: str) -> Appointment | None:
+        """The booking an earlier `book` with `idem_key` made, found on Cal.com, or None."""
+        params: dict[str, Any] = {
+            # A minute either side, whatever Cal.com's bounds are (inclusive or not), and a
+            # day of room at the end in case the event type fixed a different length.
+            "afterStart": _iso(request.start - timedelta(minutes=1)),
+            "beforeEnd": _iso(request.start + timedelta(days=1)),
+            "limit": 100,
+        }
+        event_type = self._event_type_params()
+        if "eventTypeId" in event_type:
+            params["eventTypeId"] = event_type["eventTypeId"]
+        if request.attendee.email:
+            params["attendeeEmail"] = request.attendee.email
+        for _ in range(LOOKUP_MAX_PAGES):
+            payload = await self._request(
+                "GET",
+                "/bookings",
+                version=BOOKINGS_LIST_API_VERSION,
+                params=params,
+                envelope=True,
+            )
+            data = payload.get("data") if isinstance(payload, dict) else None
+            for item in data if isinstance(data, list) else []:
+                metadata = item.get("metadata") if isinstance(item, dict) else None
+                if isinstance(metadata, dict) and metadata.get(IDEM_METADATA_KEY) == idem_key:
+                    appt, uid = _appointment_from(
+                        item,
+                        attendee=request.attendee,
+                        service=request.service,
+                        notes=request.notes,
+                        duration_minutes=request.duration_min,
+                    )
+                    self._appointments[appt.id] = appt
+                    self._uid_by_id[appt.id] = uid
+                    self._done[("book", idem_key)] = appt
+                    return appt
+            pagination = payload.get("pagination") if isinstance(payload, dict) else None
+            cursor = pagination.get("nextCursor") if isinstance(pagination, dict) else None
+            if not (isinstance(pagination, dict) and pagination.get("hasMore") and cursor):
+                return None
+            params["cursor"] = cursor
+        return None
+
     # ------------------------------------------------------------------ http
 
     def _busy(self, start: datetime, end: datetime, *, ignore: str | None = None) -> bool:
@@ -388,8 +442,10 @@ class CalComCalendar:
         version: str,
         params: dict[str, Any] | None = None,
         json: dict[str, Any] | None = None,
+        envelope: bool = False,
     ) -> Any:
-        """One Cal.com call; returns the `data` member of a success envelope."""
+        """One Cal.com call; returns the `data` member of a success envelope, or the whole
+        envelope when `envelope` (list endpoints put their pagination beside `data`)."""
         if not self._api_key:
             raise AuthError(
                 "Cal.com API key is not set (pass api_key, or set "
@@ -420,6 +476,8 @@ class CalComCalendar:
             raise ConnectorError(
                 _message_of(payload) or f"Cal.com {method} {path} returned an error"
             )
+        if envelope:
+            return payload
         if isinstance(payload, dict) and "data" in payload:
             return payload["data"]
         return payload

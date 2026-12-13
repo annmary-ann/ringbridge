@@ -49,13 +49,15 @@ Notes:
   single-tenant setups.
 - The event type is connector configuration: a numeric `event_type_id`, or
   `event_type_slug` plus `username` / `team_slug`.
-- Cal.com has no idempotency keys, so the connector deduplicates repeats of the same
-  `idem_key` in-process and stamps the key into the booking's Cal.com metadata. See
-  `calcom.py` for what that does and does not cover.
+- Cal.com has no idempotency keys, so `book` stamps the `idem_key` into the booking's
+  Cal.com metadata and, before booking, looks for a booking around that time carrying the
+  same key. A retry after a restart or from another worker returns the first booking
+  instead of booking twice.
 - Rescheduling in Cal.com creates a new booking: the connector keeps the Ringbridge
-  appointment id stable and tracks the new Cal.com uid internally. Bookings are remembered
-  in-process only, which is also how `find_appointments` (Cal.com has no lookup by phone or
-  email) is answered.
+  appointment id stable and tracks the new Cal.com uid internally. That record, and the
+  deduplication of `reschedule`/`cancel` replays, is in-process only for now, and so is
+  `find_appointments` (Cal.com can filter bookings by attendee email but not by phone).
+  See `calcom.py`.
 
 The Cal.com connector passes the shared contract suite
 (`ringbridge_connectors.testing.CalendarContract`) against a fake Cal.com in its tests.
