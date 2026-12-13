@@ -35,6 +35,8 @@ from ringbridge_server.models import Call, OutboxEvent, WebhookEndpoint
 
 log = logging.getLogger("ringbridge.webhooks")
 
+BOOKING_TOOL = "calendar.book"
+
 DEFAULT_MAX_ATTEMPTS = 5
 DEFAULT_TIMEOUT_S = 10.0
 DEFAULT_BACKOFF_BASE_S = 30.0
@@ -156,19 +158,26 @@ async def enqueue_call_ended_by_server(session: AsyncSession, call: Call) -> int
     return await enqueue_event(session, envelope)
 
 
-async def enqueue_booking_created(session: AsyncSession, call: Call, result: ToolResult) -> int:
-    """`booking.created` for a booking made on a call.
+def booking_of(result: ToolResult) -> dict[str, Any] | None:
+    """The appointment a successful `calendar.book` tool result booked, or None."""
+    if result.name != BOOKING_TOOL or not result.ok or not isinstance(result.result, dict):
+        return None
+    appointment = result.result.get("appointment")
+    return appointment if isinstance(appointment, dict) else None
 
-    Not called yet. Ingestion used to call it for any successful `calendar.book` tool result,
-    but before connectors are wired into calls (#95) a "successful" result can be the runtime
-    saying the tool is not connected, which would announce a booking that never happened.
-    #95 calls this from the connector's `Appointment` once the booking really exists.
+
+async def enqueue_booking_created(session: AsyncSession, call: Call, result: ToolResult) -> int:
+    """`booking.created` for a booking a connector made on a call (#95).
+
+    Only for a `calendar.book` result that carries the connector's appointment: the runtime
+    reports a successful booking as `{"text": ..., "appointment": {...}}`. A plain-text result
+    (the tool answering that it isn't connected) is not a booking.
     """
     data: dict[str, Any] = {
         "call_id": str(call.id),
         "tool_call_id": result.tool_call_id,
         "tool_name": result.name,
-        "booking": result.result,
+        "booking": booking_of(result),
     }
     envelope = new_envelope(
         type_="booking.created",

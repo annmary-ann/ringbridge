@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 import yaml
@@ -20,12 +22,15 @@ from livekit.agents import (
 )
 
 from ringbridge_agent.graph.engine import GraphState, Moved
-from ringbridge_agent.graph.runtime import GraphRuntime
+from ringbridge_agent.graph.runtime import GraphRuntime, ToolBackend
+from ringbridge_agent.graph.tools import ConnectorBackend
 from ringbridge_agent.providers import BuildContext, Registry
 from ringbridge_core.spec import AgentSpec
 from ringbridge_core.spec.models import ProviderRef
 
 EXAMPLE = Path(__file__).resolve().parents[3] / "examples" / "dental-clinic" / "agent.yaml"
+NOW = datetime(2027, 1, 4, 15, 0, tzinfo=ZoneInfo("Asia/Kolkata"))  # a Monday afternoon
+PRIYA = "+919800000001"
 Call = tuple[str, dict[str, Any]]
 
 
@@ -88,6 +93,8 @@ class Recorder:
         self.tools: list[str] = []
         self.ended: list[str] = []
         self.results: list[tuple[str, str, bool]] = []
+        self.said: list[str] = []
+        self.data: list[dict[str, Any] | None] = []
 
     def transition(self, moved: Moved) -> None:
         self.moves.append(moved)
@@ -97,19 +104,29 @@ class Recorder:
         return f"t{len(self.tools)}"
 
     def tool_result(
-        self, call_id: str, name: str, ok: bool, result: str, duration_ms: float
+        self,
+        call_id: str,
+        name: str,
+        ok: bool,
+        result: str,
+        duration_ms: float,
+        data: dict[str, Any] | None = None,
     ) -> None:
         self.results.append((call_id, name, ok))
+        self.said.append(result)
+        self.data.append(data)
 
     async def end_call(self, reason: str) -> None:
         self.ended.append(reason)
 
 
 async def converse(
-    spec: AgentSpec, lines: list[tuple[str, list[Call]]]
+    spec: AgentSpec,
+    lines: list[tuple[str, list[Call]]],
+    tools: ToolBackend | None = None,
 ) -> tuple[GraphRuntime, Recorder, ScriptedLLM]:
     hooks = Recorder()
-    runtime = GraphRuntime(spec, hooks=hooks)
+    runtime = GraphRuntime(spec, tools=tools, hooks=hooks, now=lambda: NOW)
     model = ScriptedLLM(dict(lines))
     tts = (
         Registry.discover().get("tts", "fake").create(ProviderRef(provider="fake"), BuildContext())
@@ -123,13 +140,13 @@ async def converse(
 
 
 BOOKING: list[tuple[str, list[Call]]] = [
-    ("Am I in your system?", [("crm_lookup_contact", {"details": "caller ID"})]),
+    ("Am I in your system?", [("crm_lookup_contact", {})]),
     ("I need a cleaning", [("go_to", {"step": "booking", "reason": "new appointment"})]),
     ("Just book it", [("go_to", {"step": "wrap_up"})]),  # refused: nothing collected yet
     ("I'm Priya, it's for a cleaning, tomorrow morning",
      [("record_details",
        {"name": "Priya", "reason": "cleaning", "preferred_time": "tomorrow morning"})]),
-    ("Yes, book it", [("calendar_book", {"details": "Priya, cleaning, tomorrow morning"}),
+    ("Yes, book it", [("calendar_book", {"date": "2027-01-05", "time": "09:00", "name": "Priya"}),
                       ("go_to", {"step": "wrap_up", "reason": "booked"})]),
     ("Thanks, bye", [("call_end", {})]),
 ]  # fmt: skip
@@ -198,6 +215,74 @@ async def test_max_turns_hands_off_to_a_person() -> None:
     _, hooks, _ = await converse(spec, lines)
     assert [(m.to_node, m.reason) for m in hooks.moves][-1] == ("handoff", "max_turns")
     assert hooks.ended == ["handoff_requested"]
+
+
+@pytest.mark.anyio
+async def test_a_call_finds_a_slot_books_it_and_finds_it_again() -> None:
+    """#95's done-when: the dental example on the fake connector, in text mode."""
+    tools = ConnectorBackend.for_spec(example(), call_id="call-1", caller=PRIYA, now=lambda: NOW)
+    tuesday = {"date": "2027-01-05", "name": "Priya Nair", "service": "cleaning"}
+    booking: list[tuple[str, list[Call]]] = [
+        ("Hi, am I registered?", [("crm_lookup_contact", {})]),
+        ("I'd like a cleaning", [("go_to", {"step": "booking"})]),
+        ("Priya Nair, cleaning, Tuesday morning",
+         [("record_details",
+           {"name": "Priya Nair", "reason": "cleaning", "preferred_time": "Tuesday morning"}),
+          ("calendar_availability", {"date": "2027-01-05", "to_time": "12:00"})]),
+        ("Ten o'clock please", [("calendar_book", tuesday | {"time": "10:00"})]),  # Ravi's
+        ("Half past ten then, yes", [("calendar_book", tuesday | {"time": "10:30"}),
+                                     ("go_to", {"step": "wrap_up", "reason": "booked"})]),
+    ]  # fmt: skip
+    runtime, hooks, _ = await converse(example(), booking, tools)
+    assert hooks.tools == [
+        "crm.lookup_contact",
+        "calendar.availability",
+        "calendar.book",
+        "calendar.book",
+    ]
+    assert [ok for _, _, ok in hooks.results] == [True, True, False, True]
+    assert hooks.said[0] == "Found: Priya Nair. Greet them by name."
+    assert "tomorrow at 10:30 am [date 2027-01-05, time 10:30]" in hooks.said[1]
+    assert hooks.said[2].startswith("tomorrow at 10 am is not free.")
+    assert hooks.said[3] == (
+        "Booked for Priya Nair, tomorrow at 10:30 am. Tell the caller it is confirmed."
+    )
+    booked = hooks.data[3]
+    assert booked is not None
+    assert booked["appointment"]["start"] == "2027-01-05T10:30:00+05:30"
+    assert runtime.state.current == "wrap_up"
+    # The booking is in the calendar, under the caller's number.
+    calendar: Any = tools.providers["calendar"]
+    [appt] = await calendar.find_appointments(phone=PRIYA)
+    assert appt.id == booked["appointment"]["id"]
+
+    # A second call from the same number finds it and moves it.
+    moving: list[tuple[str, list[Call]]] = [
+        ("I need to move my appointment", [("go_to", {"step": "reschedule"})]),
+        ("Wednesday at eleven instead",
+         [("calendar_reschedule", {"new_date": "2027-01-06", "new_time": "11:00"})]),
+    ]  # fmt: skip
+    _, hooks, _ = await converse(example(), moving, tools)
+    assert hooks.said == [
+        "Moved from tomorrow at 10:30 am to Wednesday 6 January at 11 am. Tell the caller."
+    ]
+    [moved] = await calendar.find_appointments(phone=PRIYA)
+    assert (moved.id, moved.start.isoformat()) == (appt.id, "2027-01-06T11:00:00+05:30")
+    await tools.aclose()
+
+
+def test_spec_tools_have_typed_arguments_and_today_in_the_instructions() -> None:
+    runtime = GraphRuntime(example(), now=lambda: NOW)
+    tools: dict[str, Any] = {t.id: t for t in runtime.tools("booking")}
+    book = tools["calendar_book"].info.raw_schema["parameters"]
+    assert book["required"] == ["date", "time", "name"]
+    assert "details" not in book["properties"]
+    text = runtime.instructions("booking")
+    assert "Today is Monday 4 January 2027 (2027-01-04), 3 pm Asia/Kolkata time." in text
+    assert "Today is" not in runtime.instructions("handoff")  # no calendar tools there
+    assert "The caller ID is" not in text  # unknown here
+    known = GraphRuntime(example(), now=lambda: NOW, caller=PRIYA).instructions("booking")
+    assert f"The caller ID is {PRIYA}. Don't ask for their phone number" in known
 
 
 def test_instructions_describe_the_step() -> None:

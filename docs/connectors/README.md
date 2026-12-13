@@ -16,6 +16,8 @@ spec:
 Secrets never go in the spec. A connector that needs a key takes the name of an environment
 variable in its options and reads the value from the worker's environment.
 
+In a call, the agent's tools act on these connectors with typed arguments and idempotency
+keys, and their results are phrased for speech ([agent-worker.md](../agent-worker.md#tools-in-a-call)).
 A node that lists a tool whose connector isn't set gets a validation warning, and at call time
 the agent tells the caller it can't do that yet rather than pretending it did.
 

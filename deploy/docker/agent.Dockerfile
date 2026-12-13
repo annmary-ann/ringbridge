@@ -22,6 +22,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-install-workspace --package ringbridge-agent
 
 COPY packages/ringbridge-core packages/ringbridge-core
+COPY packages/ringbridge-connectors packages/ringbridge-connectors
 COPY packages/ringbridge-agent packages/ringbridge-agent
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --package ringbridge-agent

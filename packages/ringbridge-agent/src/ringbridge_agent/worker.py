@@ -23,6 +23,7 @@ from ringbridge_agent import call, telemetry
 from ringbridge_agent.controlplane import ControlPlane
 from ringbridge_agent.graph.engine import Moved
 from ringbridge_agent.graph.runtime import GraphRuntime
+from ringbridge_agent.graph.tools import ConnectorBackend
 from ringbridge_agent.pipeline import build_session, warm_up
 from ringbridge_agent.providers import Registry
 from ringbridge_agent.reporting import EventReporter
@@ -150,15 +151,22 @@ async def _handle(
 
     session = build_session(decision.plan, registry, env)
     ending: list[asyncio.Task[None]] = []
+    # The caller's number is the CRM lookup key and the default attendee phone.
+    caller_number = (
+        numbers.caller if numbers is not None else caller.attributes.get("sip.phoneNumber")
+    )
+    tools = ConnectorBackend.for_spec(
+        decision.spec, call_id=route.call_id, caller=caller_number, env=env
+    )
 
     def end(reason: str, status: Any = "completed") -> None:
         if events.call_ended(reason, status):
             runtime.silence.stop()
             tr.end(reason, failed=status == "failed")
-            ending.append(asyncio.create_task(_finish(ctx, events, cp, session)))
+            ending.append(asyncio.create_task(_finish(ctx, events, cp, session, tools)))
 
     hooks = WorkerHooks(events, end, lambda: runtime, meters, agent_name)
-    runtime = GraphRuntime(decision.spec, hooks=hooks)
+    runtime = GraphRuntime(decision.spec, tools=tools, hooks=hooks, caller=tools.caller)
     runtime.attach(session)
 
     async def apologise_and_end() -> None:
@@ -276,9 +284,15 @@ class WorkerHooks:
         return self._events.tool_call(name, arguments, node=self._runtime().state.current)
 
     def tool_result(
-        self, call_id: str, name: str, ok: bool, result: str, duration_ms: float
+        self,
+        call_id: str,
+        name: str,
+        ok: bool,
+        result: str,
+        duration_ms: float,
+        data: dict[str, Any] | None = None,
     ) -> None:
-        self._events.tool_result(call_id, name, ok, result, duration_ms)
+        self._events.tool_result(call_id, name, ok, result, duration_ms, data)
         if self._meters is not None:
             self._meters.record_tool(name, ok, self._agent)
 
@@ -287,11 +301,17 @@ class WorkerHooks:
 
 
 async def _finish(
-    ctx: JobContext, events: EventReporter, cp: ControlPlane, session: Any = None
+    ctx: JobContext,
+    events: EventReporter,
+    cp: ControlPlane,
+    session: Any = None,
+    tools: ConnectorBackend | None = None,
 ) -> None:
     """Send what is left, then hang up."""
     if session is not None:
         await asyncio.gather(session.aclose(), return_exceptions=True)
+    if tools is not None:
+        await tools.aclose()
     await events.aclose()
     await cp.aclose()
     await _hang_up(ctx)
