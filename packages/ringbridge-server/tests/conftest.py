@@ -30,7 +30,16 @@ WORKER_TOKEN = "test-worker-token"
 DEFAULT_ADMIN_URL = "postgresql://ringbridge:ringbridge@localhost:5435/ringbridge"
 REPO = Path(__file__).resolve().parents[3]
 EXAMPLE_SPEC = REPO / "examples" / "dental-clinic" / "agent.yaml"
-TENANT_TABLES = ("call_events", "calls", "phone_numbers", "sip_trunks", "agent_versions", "agents")
+TENANT_TABLES = (
+    "outbox",
+    "webhook_endpoints",
+    "call_events",
+    "calls",
+    "phone_numbers",
+    "sip_trunks",
+    "agent_versions",
+    "agents",
+)
 
 
 async def _recreate_database(admin_url: str, name: str) -> None:
@@ -70,6 +79,7 @@ def settings(database_url: str) -> Settings:
         log_json=False,
         worker_token=SecretStr(WORKER_TOKEN),
         sip_reconcile_interval_s=0,  # tests call reconcile themselves
+        webhook_dispatch_interval_s=0,  # tests dispatch themselves
     )
 
 

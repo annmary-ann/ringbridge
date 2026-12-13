@@ -57,6 +57,13 @@ class Settings(BaseSettings):
     # The LiveKit Agents worker name that dispatch rules send calls to.
     agent_name: str = "ringbridge"
 
+    # Outgoing webhooks (#31): how often pending outbox rows are delivered, and the retry policy.
+    # An interval of 0 turns the dispatcher loop off (deliveries then wait until it is back on).
+    webhook_dispatch_interval_s: float = Field(default=5, ge=0)
+    webhook_max_attempts: int = Field(default=5, ge=1, le=20)
+    webhook_timeout_s: float = Field(default=10, gt=0)
+    webhook_backoff_base_s: float = Field(default=30, ge=0)
+
     @property
     def async_database_url(self) -> str:
         """The URL with the asyncpg driver, whatever scheme was configured."""

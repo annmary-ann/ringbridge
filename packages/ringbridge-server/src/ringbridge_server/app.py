@@ -13,8 +13,17 @@ from fastapi import FastAPI, Request, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from ringbridge_server import __version__, reconcile
-from ringbridge_server.api import agents, calls, internal_auth, livekit_webhooks, telephony
+from ringbridge_server import __version__, reconcile, webhooks
+from ringbridge_server.api import (
+    agents,
+    calls,
+    internal_auth,
+    livekit_webhooks,
+    telephony,
+)
+from ringbridge_server.api import (
+    webhooks as webhook_api,
+)
 from ringbridge_server.db import make_engine, make_sessionmaker
 from ringbridge_server.migrate import head_revision
 from ringbridge_server.settings import Settings, get_settings
@@ -34,14 +43,28 @@ def create_app(settings: Settings | None = None, *, sip: SipControl | None = Non
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         log.info("server starting", extra={"version": __version__})
         loop_task = None
+        dispatch_task = None
         if settings.sip_reconcile_interval_s > 0:
             loop_task = asyncio.create_task(
                 reconcile.run_forever(maker, sip, settings.sip_reconcile_interval_s)
             )
+        if settings.webhook_dispatch_interval_s > 0:
+            dispatch_task = asyncio.create_task(
+                webhooks.run_forever(
+                    maker,
+                    settings.webhook_dispatch_interval_s,
+                    max_attempts=settings.webhook_max_attempts,
+                    timeout_s=settings.webhook_timeout_s,
+                    backoff_base_s=settings.webhook_backoff_base_s,
+                )
+            )
         yield
-        if loop_task is not None:
-            loop_task.cancel()
-            await asyncio.gather(loop_task, return_exceptions=True)
+        for task in (loop_task, dispatch_task):
+            if task is not None:
+                task.cancel()
+        await asyncio.gather(
+            *(t for t in (loop_task, dispatch_task) if t is not None), return_exceptions=True
+        )
         await sip.aclose()
         await engine.dispose()
 
@@ -68,6 +91,7 @@ def create_app(settings: Settings | None = None, *, sip: SipControl | None = Non
     app.include_router(telephony.numbers)
     app.include_router(internal_auth.router)
     app.include_router(livekit_webhooks.router)
+    app.include_router(webhook_api.router)
 
     @app.get("/healthz", tags=["ops"], summary="Liveness: the process is up")
     async def healthz() -> dict[str, str]:

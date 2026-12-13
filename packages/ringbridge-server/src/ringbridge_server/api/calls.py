@@ -18,13 +18,14 @@ from ringbridge_core.events import (
     CallEvent,
     CallStarted,
     EventBatch,
+    ToolResult,
     TranscriptLine,
     Turn,
     build_transcript,
     payload_of,
     render_transcript,
 )
-from ringbridge_server import routing
+from ringbridge_server import routing, webhooks
 from ringbridge_server.api.deps import ProjectDep, SessionDep, SipDep
 from ringbridge_server.api.internal_auth import require_worker
 from ringbridge_server.models import (
@@ -341,11 +342,15 @@ async def ingest_events(
             call.from_number = call.from_number or e.from_number
             call.to_number = call.to_number or e.to_number
             call.trace_id = call.trace_id or e.trace_id
+            await webhooks.enqueue_call_started(session, call, e)
         elif isinstance(e, CallEnded) and call.ended_at is None:
             call.status = e.status
             call.ended_at = e.occurred_at
             call.end_reason = e.reason
             call.started_at = call.started_at or e.occurred_at
+            await webhooks.enqueue_call_ended(session, call, e)
+        if isinstance(e, ToolResult) and e.name == webhooks.BOOKING_TOOL and e.ok:
+            await webhooks.enqueue_booking_created(session, call, e)
 
     duplicates = [e.event_id for e in batch.events if e.event_id not in inserted]
     return IngestResult(accepted=len(inserted), duplicates=duplicates, status=call.status)

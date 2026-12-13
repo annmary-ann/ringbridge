@@ -17,6 +17,7 @@ dependencies = [
     "alembic>=1.14",
     "asyncpg>=0.30",
     "fastapi>=0.165.2",
+    "httpx>=0.29.0",
     "livekit-api>=1.0",
     "pydantic-settings>=2.6",
     "pyjwt>=2.10",
