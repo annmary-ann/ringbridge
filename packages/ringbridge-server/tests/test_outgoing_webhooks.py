@@ -22,7 +22,6 @@ from livekit.protocol.models import Room
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
-from ringbridge_core.events import ToolResult
 from ringbridge_core.webhooks import SIGNATURE_HEADER, verify
 from ringbridge_server import webhooks, worker_auth
 from ringbridge_server.db import make_sessionmaker
@@ -215,8 +214,8 @@ async def test_subscription_filter_and_disabled_endpoints(
 async def test_a_book_tool_result_does_not_announce_a_booking(
     client: httpx.AsyncClient, engine: AsyncEngine
 ) -> None:
-    """Until connectors run in calls (#95), `ok=true` can mean "tool not connected", so a
-    tool result alone must not produce `booking.created`."""
+    """A book tool with no connector answers `ok=true` in plain text ("not connected"):
+    that is not a booking, so no `booking.created`."""
     await _endpoint(client)
     receiver = Receiver()
     call_id = await _call(client)
@@ -238,34 +237,43 @@ async def test_a_book_tool_result_does_not_announce_a_booking(
     assert receiver.events == []
 
 
-async def test_booking_created_from_the_enqueue_helper(
+APPOINTMENT = {
+    "id": "appt-1",
+    "start": "2027-01-05T10:30:00+05:30",
+    "end": "2027-01-05T11:00:00+05:30",
+    "attendee": {"name": "Priya Nair", "phone": "+919800000001", "email": None},
+    "service": "cleaning",
+    "notes": None,
+    "status": "booked",
+}
+
+
+async def test_booking_created_when_a_connector_booked(
     client: httpx.AsyncClient, engine: AsyncEngine
 ) -> None:
-    """What #95 will call once a connector has really booked."""
+    """The runtime reports a real booking as {"text", "appointment"} (#95); only that counts."""
     await _endpoint(client, events=["booking.created"])
     receiver = Receiver()
     call_id = await _call(client)
-    result = ToolResult(
-        event_id="tr",
-        seq=0,
-        occurred_at=T0 + timedelta(seconds=6),
-        tool_call_id="x1",
-        name="calendar.book",
-        ok=True,
-        result={"booking_id": "b-1", "slot": "2026-12-13T10:00:00+05:30"},
-    )
-    maker = make_sessionmaker(engine)
-    async with maker() as session, session.begin():
-        call = await session.get(Call, uuid.UUID(call_id))
-        assert call is not None
-        assert await webhooks.enqueue_booking_created(session, call, result) == 1
-
+    booked = {"text": "Booked for Priya Nair, tomorrow at 10:30 am.", "appointment": APPOINTMENT}
+    await _send(
+        client,
+        call_id,
+        _ev("s", 0, 0, "call.started"),
+        _ev("tr-taken", 1, 5, "tool_result", tool_call_id="tc4", name="calendar.book", ok=False,
+            error="tomorrow at 10 am is not free."),
+        _ev("tr-slots", 2, 5.5, "tool_result", tool_call_id="tc5",
+            name="calendar.availability", ok=True, result={"text": "Free times: ...",
+                                                           "slots": []}),
+        _ev("tr-ok", 3, 6, "tool_result", tool_call_id="tc6", name="calendar.book", ok=True,
+            result=booked),
+    )  # fmt: skip
     await _dispatch(engine, receiver)
     assert [e["type"] for e in receiver.events] == ["booking.created"]
     data = receiver.events[0]["data"]
     assert data["call_id"] == call_id
-    assert data["tool_call_id"] == "x1"
-    assert data["booking"] == {"booking_id": "b-1", "slot": "2026-12-13T10:00:00+05:30"}
+    assert data["tool_call_id"] == "tc6"
+    assert data["booking"] == APPOINTMENT
     assert receiver.events[0]["created_at"] == "2026-12-12T10:00:06Z"
 
 

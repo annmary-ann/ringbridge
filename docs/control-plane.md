@@ -185,9 +185,9 @@ Signed webhooks notify your own systems about `call.started`, `call.ended`, `cal
 signing secret, event subscriptions); deliveries are written to the **outbox** in the same
 transaction as the event itself and POSTed by the dispatcher with exponential-backoff retries.
 `call.started` and `call.ended` fire from worker event ingestion (and from LiveKit closing a
-call), and `call.analyzed` from the post-call outcome (`enqueue_call_analyzed`).
-`booking.created` waits for connector bookings in calls (#95). Deliveries to loopback, private
-and other non-public addresses are refused. Signing, headers, retry policy and a
+call), `booking.created` from a `calendar.book` result that carries a connector's appointment,
+and `call.analyzed` from the post-call outcome (`enqueue_call_analyzed`). Deliveries to
+loopback, private and other non-public addresses are refused. Signing, headers, retry policy and a
 receiver verification snippet: [webhooks.md](webhooks.md).
 
 ## Worker authentication

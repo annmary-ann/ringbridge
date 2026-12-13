@@ -99,15 +99,26 @@ class EventReporter:
         return call_id
 
     def tool_result(
-        self, call_id: str, name: str, ok: bool, result: str, duration_ms: float
+        self,
+        call_id: str,
+        name: str,
+        ok: bool,
+        result: str,
+        duration_ms: float,
+        data: dict[str, Any] | None = None,
     ) -> None:
+        """`result` is what the LLM was told; `data`, when the tool has it, is the structured
+        result (an appointment, a contact), sent as `{"text": result, **data}`."""
+        payload: Any = result[:2000] if ok else None
+        if data:
+            payload = {"text": result[:2000], **data}
         self._add(
             ToolResult(
                 **self._common(),
                 tool_call_id=call_id,
                 name=name,
                 ok=ok,
-                result=result[:2000] if ok else None,
+                result=payload,
                 error=None if ok else result[:2000],
                 duration_ms=round(duration_ms, 1),
             )

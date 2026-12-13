@@ -19,6 +19,8 @@ dependencies = [
     "livekit-agents[openai,silero]==1.9.1",
     "opentelemetry-exporter-otlp-proto-http>=1.29",
     "opentelemetry-sdk>=1.29",
+    # Built-in connectors (the fake one included), so specs that name them work in calls.
+    "ringbridge-connectors",
     "ringbridge-core",
 ]
 
@@ -27,6 +29,7 @@ Homepage = "https://github.com/annmary-ann/ringbridge"
 Issues = "https://github.com/annmary-ann/ringbridge/issues"
 
 [tool.uv.sources]
+ringbridge-connectors = { workspace = true }
 ringbridge-core = { workspace = true }
 
 [build-system]

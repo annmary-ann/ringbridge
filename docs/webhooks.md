@@ -26,14 +26,14 @@ Every delivery body is a JSON envelope:
 | `call.started` | The callee answered and the agent is on the line | `call_id`, `direction`, `status`, `from_number`, `to_number`, `livekit_room`, `trace_id`, `agent_version_id`, `phone_number_id`, timestamps, `end_reason` |
 | `call.ended` | The call finished (hangup, no answer, failure, or a LiveKit room closing) | The `call.started` fields plus `reason` |
 | `call.analyzed` | Post-call extraction wrote the call's outcome | `call_id`, `analysis` (the extracted fields, e.g. `outcome` and `summary`) |
-| `booking.created` | A connector booked an appointment during a call (not emitted yet, see below) | `call_id`, `tool_call_id`, `tool_name`, `booking` |
+| `booking.created` | A connector booked an appointment during a call | `call_id`, `tool_call_id`, `tool_name`, `booking` (the appointment: `id`, `start`, `end`, `attendee`, `service`, `notes`, `status`) |
 
 `call.analyzed` is enqueued by the post-call workflow when it runs; the enqueue helper is
 `ringbridge_server.webhooks.enqueue_call_analyzed`.
 
-`booking.created` is defined and can be subscribed to, but nothing emits it yet. Until
-connectors run inside calls (#95), a `calendar.book` tool can report success while only telling
-the caller it is not connected, so the event waits for a booking a connector actually made.
+`booking.created` fires only for a booking a connector actually made: a `calendar.book` tool
+result that carries the appointment. A book tool with no connector answers the caller that it
+can't book yet, and that sends nothing.
 
 ## Register an endpoint
 

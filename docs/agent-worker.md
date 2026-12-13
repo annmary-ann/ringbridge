@@ -66,12 +66,56 @@ The LLM proposes; the runtime decides:
 |---|---|
 | `record_details` with some of the node's slots | Checks each value against its type (enum values, `YYYY-MM-DD`, `HH:MM`, E.164 phone, email, ...), stores the good ones, and says back what was refused and what is still needed |
 | `go_to(step)` | Allows only the node's own transitions, and only once every **required** slot of the node is filled. A refusal goes back to the LLM as a tool error saying what to collect first |
-| A spec tool (`calendar.book`, `crm.lookup_contact`, ...) | Calls the connector. Until connectors exist (#18-#22) it answers that the tool is not connected, so the agent doesn't claim it was done |
+| A spec tool (`calendar.book`, `crm.lookup_contact`, ...) | Calls the connector the spec names (see [Tools in a call](#tools-in-a-call)). A tool whose connector isn't configured, or failed to start, answers that it is not connected, so the agent doesn't claim it was done |
 | `call.end` | Ends the call |
 
 Only the current node's tools are offered, so a booking tool can't be called from triage.
 Transitions and tool calls are reported as call events, and every turn carries the node it
 happened in.
+
+## Tools in a call
+
+At the start of a call the worker builds the connectors in the spec's `connectors` block
+([connectors](connectors/README.md)), and closes them when the call ends. One that can't be built
+is logged and left out; only its tools are affected.
+
+**Typed arguments.** Each built-in tool has its own JSON Schema, not a free-text field. Dates and
+times are a local `YYYY-MM-DD` and a 24-hour `HH:MM` in `spec.business.timezone`, which small
+models handle far better than ISO timestamps; the runtime turns them into the connector SDK's
+timezone-aware types, and the SDK models validate them. A node with calendar tools is told
+today's date and time zone in its instructions.
+
+| Tool | Arguments | Default |
+|---|---|---|
+| `calendar.availability` | `date`, optional `days` (1-7), `from_time`, `to_time`, `duration_min` | 30 minutes, the whole day |
+| `calendar.book` | `date`, `time`, `name`, optional `phone`, `email`, `service`, `notes`, `duration_min` | `phone` is the caller ID |
+| `calendar.reschedule` | `new_date`, `new_time`, optional `phone`, `current_date` | finds the caller's upcoming appointment |
+| `calendar.cancel` | optional `phone`, `date` | finds the caller's upcoming appointment |
+| `crm.lookup_contact` | optional `phone`, `email` | the caller ID |
+| `message.send` | `channel` (`sms`, `email`, `whatsapp`), `body`, optional `to`, `subject` | texts the caller ID |
+
+**Idempotency.** Every connector call that changes something carries the key
+`<call id>:<tool call id>` ([ADR-0010](adr/0010-outbox-for-side-effects.md)), so a replayed tool
+call never books twice. If the LLM calls `calendar.book` again for the same time after it already
+booked, the clash with the caller's own booking counts as booked, not as a taken slot.
+
+**Results are phrased for speech.** The LLM gets "Booked for Priya Nair, tomorrow at 10:30 am",
+not an ISO timestamp. Where it must pass a time back to another tool, the result also has the
+exact values: `tomorrow at 10:30 am [date 2027-01-05, time 10:30]`.
+
+**Errors become instructions.** A failure goes back as a tool error the LLM can act on:
+
+| What happened | What the LLM is told |
+|---|---|
+| The time is taken (`ConflictError`) | It isn't free, with the nearest free times to offer |
+| Bad or missing arguments (a date that isn't `YYYY-MM-DD`, a phone number without a country code) | What's wrong; check it with the caller and try again |
+| No upcoming appointment, or several | Ask which number it was booked under, or which one they mean |
+| The system is down (`UnavailableError`) | Apologise, don't say it was done, offer a call back |
+| Bad credentials or configuration (`AuthError`, `ConfigError`) | Apologise and say the team will follow up (and the worker logs an error) |
+
+Each tool call and result is a call event. A result with structured data is sent as
+`{"text": <what the LLM was told>, ...}`: a booking carries its `appointment`, which is what the
+`booking.created` webhook is built from ([webhooks](webhooks.md)).
 
 **Limits per node:**
 

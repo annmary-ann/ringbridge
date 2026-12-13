@@ -6,8 +6,9 @@ Each node's agent sees only its own tools:
 - `record_details`: the node's slots, typed from the spec (enum values, numbers, ...);
 - `go_to`: the node's transitions. The engine refuses a move while required slots are
   missing, and the refusal goes back to the LLM as a tool error it can act on;
-- the node's spec tools (calendar, CRM, ...), through a ToolBackend. Connectors arrive with
-  #18-#22; until then the backend says the tool isn't connected.
+- the node's spec tools (calendar, CRM, ...), with typed arguments, through a ToolBackend:
+  in a call, `tools.ConnectorBackend` on the connectors the spec names (#95); without one,
+  every tool answers that it isn't connected.
 
 `call.end` ends the call. Entering an `action: transfer` node hands off to a person; transfers
 arrive with #26, so for now the agent says a person will call back and ends the call.
@@ -18,12 +19,17 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any, Protocol
+from zoneinfo import ZoneInfo
 
 from livekit.agents import Agent, AgentSession, RunContext, ToolError, function_tool, llm
 
+from ringbridge_agent.graph import speech
 from ringbridge_agent.graph.engine import GraphState, Moved, Refused
 from ringbridge_agent.graph.silence import DEFAULT_SILENCE_S, SilenceWatch
+from ringbridge_agent.graph.tools import ToolOutcome, not_connected, parameters
 from ringbridge_core.spec import AgentSpec
 from ringbridge_core.spec.models import Node, SlotSpec
 
@@ -50,17 +56,18 @@ _FORMATS = {
 
 
 class ToolBackend(Protocol):
-    async def call(self, name: str, arguments: dict[str, Any], state: GraphState) -> str: ...
+    async def call(
+        self, name: str, arguments: dict[str, Any], state: GraphState, tool_call_id: str
+    ) -> ToolOutcome: ...
 
 
 class NotConnected:
-    """The default until connectors exist: tools answer honestly that they are not set up."""
+    """No connectors: tools answer honestly that they are not set up."""
 
-    async def call(self, name: str, arguments: dict[str, Any], state: GraphState) -> str:
-        return (
-            f"The {name} tool is not connected yet. Do not claim it was done. Tell the caller "
-            "a team member will follow up to complete this."
-        )
+    async def call(
+        self, name: str, arguments: dict[str, Any], state: GraphState, tool_call_id: str
+    ) -> ToolOutcome:
+        return not_connected(name)
 
 
 class Hooks(Protocol):
@@ -73,7 +80,13 @@ class Hooks(Protocol):
         ...
 
     def tool_result(
-        self, call_id: str, name: str, ok: bool, result: str, duration_ms: float
+        self,
+        call_id: str,
+        name: str,
+        ok: bool,
+        result: str,
+        duration_ms: float,
+        data: dict[str, Any] | None = None,
     ) -> None: ...
 
     async def end_call(self, reason: str) -> None: ...
@@ -87,7 +100,13 @@ class NoHooks:
         return ""
 
     def tool_result(
-        self, call_id: str, name: str, ok: bool, result: str, duration_ms: float
+        self,
+        call_id: str,
+        name: str,
+        ok: bool,
+        result: str,
+        duration_ms: float,
+        data: dict[str, Any] | None = None,
     ) -> None:
         pass
 
@@ -125,8 +144,13 @@ class GraphRuntime:
         *,
         tools: ToolBackend | None = None,
         hooks: Hooks | None = None,
+        now: Callable[[], datetime] | None = None,
+        caller: str | None = None,
     ) -> None:
         self.spec = spec
+        self.caller = caller  # caller ID in E.164, when known
+        self.now = now or (lambda: datetime.now(UTC))
+        self.tz = ZoneInfo(spec.spec.business.timezone)
         self.state = GraphState(spec.spec.graph)
         self.backend = tools or NotConnected()
         self.hooks = hooks or NoHooks()
@@ -243,6 +267,17 @@ class GraphRuntime:
                 "Never say something was done unless a tool result says it was. "
                 "Speak in short sentences; this is a phone call."
             )
+            if self.caller and any(t.split(".")[0] in ("calendar", "crm") for t in node.tools):
+                parts.append(
+                    f"The caller ID is {self.caller}. Don't ask for their phone number, and leave "
+                    "phone out of tool calls unless they give a different number."
+                )
+            if any(t.startswith("calendar.") for t in node.tools):
+                parts.append(
+                    speech.today_line(self.now(), self.tz)
+                    + " Say dates and times in words; pass them to tools exactly as the "
+                    "[date ..., time ...] values in tool results."
+                )
         return "\n\n".join(parts)
 
     def tools(self, node_id: str) -> list[llm.Tool | llm.Toolset]:
@@ -321,35 +356,31 @@ class GraphRuntime:
             "type": "function",
             "name": tool_id(spec_name),
             "description": _describe(spec_name),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "details": {"type": "string", "description": "What to do, with every detail."}
-                },
-                "additionalProperties": False,
-            },
+            "parameters": parameters(spec_name),
         }
 
         async def call_tool(raw_arguments: dict[str, Any], context: RunContext[Any]) -> str:
             call_id = self.hooks.tool_call(spec_name, raw_arguments)
             started = time.monotonic()
 
-            def done(ok: bool, result: str) -> None:
+            def done(ok: bool, result: str, data: dict[str, Any] | None = None) -> None:
                 ms = (time.monotonic() - started) * 1000
-                self.hooks.tool_result(call_id, spec_name, ok, result, ms)
+                self.hooks.tool_result(call_id, spec_name, ok, result, ms, data)
 
             if spec_name == "call.end":
                 done(True, "ending")
                 await self.end("agent_ended")
                 return "The call is ending. Say nothing more."
             try:
-                result = await self.backend.call(spec_name, raw_arguments, self.state)
+                outcome = await self.backend.call(spec_name, raw_arguments, self.state, call_id)
             except Exception as e:  # a broken connector must not break the call
                 log.warning("tool failed", extra={"tool": spec_name, "error": repr(e)})
                 done(False, repr(e))
                 raise ToolError(f"{spec_name} failed; apologise and offer a call back.") from e
-            done(True, result)
-            return result
+            done(outcome.ok, outcome.say, outcome.data)
+            if not outcome.ok:
+                raise ToolError(outcome.say)
+            return outcome.say
 
         return function_tool(call_tool, raw_schema=schema)
 

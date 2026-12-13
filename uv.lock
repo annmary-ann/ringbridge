@@ -2918,6 +2918,7 @@ dependencies = [
     { name = "livekit-agents", extra = ["openai", "silero"] },
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-sdk" },
+    { name = "ringbridge-connectors" },
     { name = "ringbridge-core" },
 ]
 
@@ -2928,6 +2929,7 @@ requires-dist = [
     { name = "livekit-agents", extras = ["openai", "silero"], specifier = "==1.9.1" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.29" },
     { name = "opentelemetry-sdk", specifier = ">=1.29" },
+    { name = "ringbridge-connectors", editable = "packages/ringbridge-connectors" },
     { name = "ringbridge-core", editable = "packages/ringbridge-core" },
 ]
 
