@@ -7,7 +7,7 @@
 
 Ringbridge answers your calls and makes them for you. It qualifies callers, books appointments, calls leads, leaves voicemails, updates your CRM, sends the follow-up text, and hands off to a person when it should. It is self-hosted, works with any STT, LLM, TTS and SIP provider, and supports global English and Indian languages.
 
-> **Status: pre-alpha, being designed in public.** Nothing here is usable yet. Follow the [roadmap](#roadmap) or read the [architecture](docs/architecture.md).
+> **Status: pre-alpha, being designed in public.** Nothing here is usable yet. Read the [architecture](docs/architecture.md) for the design.
 
 ## Why
 
@@ -65,19 +65,6 @@ Phone ─SIP─► LiveKit SIP ─► Agent workers (STT → LLM → TTS, graph 
 - [Architecture](docs/architecture.md)
 - [Architecture decision records](docs/adr/)
 - [Latency benchmark](docs/benchmarks/latency.md): where the time between caller and agent goes
-
-## Roadmap
-
-| Milestone | Target | |
-|---|---|---|
-| M0 Foundations | Nov 2026 | Monorepo, CI, dev stack, telephony spike |
-| M1 Voice core | Dec 2026 | A phone number answered by an agent from YAML, traced |
-| M2 Receptionist **v0.1** | Jan 2027 | Booking, CRM, follow-ups, handoff, simulation tests in CI |
-| M3 Outbound + India **v0.2** | Feb 2027 | Campaigns, voicemail, retries, DNC, WhatsApp, Hindi |
-| M4 Platform **v0.3** | Mar 2027 | Multi-tenant API, dashboard, voice-mode simulation |
-| M5 **v1.0** | Apr 2027 | Helm, security review, docs site, published benchmarks |
-
-Progress is tracked on the [project board](https://github.com/users/annmary-ann/projects/8).
 
 ## Contributing
 
