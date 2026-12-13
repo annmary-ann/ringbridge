@@ -83,4 +83,6 @@ def test_connectors_list() -> None:
     assert "fake" in out.output
     assert "calendar, crm, messaging" in out.output
     listed = json.loads(run(app, ["connectors", "list", "--json"]).output)
-    assert {"id": "fake", "kinds": ["calendar", "crm", "messaging"]}.items() <= listed[0].items()
+    assert {"id": "calcom", "kinds": ["calendar"]}.items() <= listed[0].items()
+    fake = next(f for f in listed if f["id"] == "fake")
+    assert {"id": "fake", "kinds": ["calendar", "crm", "messaging"]}.items() <= fake.items()
