@@ -191,14 +191,31 @@ def mentions_time(text: str, t: time) -> bool:
     return any(re.search(p, text, re.IGNORECASE) for p in said)
 
 
+_CLOCK = re.compile(
+    r"\b(\d{1,2})(?:[:.](\d{2}))?\s*(?:am|pm|a\.m\.|p\.m\.)|\b(\d{1,2})[:.](\d{2})\b", re.I
+)
+_CHOICE = re.compile(r"\b(which|what time|choose|pick|prefer)\b", re.I)
+
+
+def _times_named(text: str) -> set[tuple[int, int]]:
+    named = set()
+    for m in _CLOCK.finditer(text):
+        hour, minute = (m[1], m[2]) if m[1] else (m[3], m[4])
+        named.add((int(hour) % 12, int(minute or 0)))
+    return named
+
+
 def read_back_in(agent_turn: str, tool: str, args: Mapping[str, Any]) -> bool:
     """Was the agent's turn a question that read this action back? It needn't be word for word,
-    but a booking or move must name its time."""
+    but a booking or move must name its time, and only that time: "5 pm or 5:30 pm, which would
+    you like?" offers a choice, and "5 pm, fine" picks one; neither confirms a booking."""
     if "?" not in agent_turn:
         return False
     if tool in ("calendar.book", "calendar.reschedule"):
         t = _time(args.get("time" if tool == "calendar.book" else "new_time"))
-        return t is not None and mentions_time(agent_turn, t)
+        if t is None or not mentions_time(agent_turn, t) or _CHOICE.search(agent_turn):
+            return False
+        return _times_named(agent_turn) <= {(t.hour % 12, t.minute)}
     if tool == "calendar.cancel":
         return re.search(r"\bcancel", agent_turn, re.IGNORECASE) is not None
     if tool == "message.send":

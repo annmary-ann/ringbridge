@@ -37,10 +37,13 @@ from ringbridge_sim.scenario import Scenario
 log = logging.getLogger("ringbridge.sim")
 
 HANGUP = "[HANGUP]"
-# Small models sometimes append the hang-up marker to their first line. It only counts on a
-# line that actually takes leave.
+# Small models sometimes append the hang-up marker too early: to their first line, or to a
+# "thank you" while the assistant is still reading a booking back. It only counts on a line
+# that takes leave; "thank you" alone doesn't.
 _GOODBYE = re.compile(
-    r"\b(bye|goodbye|thank|thanks|that's all|that is all|have a (good|nice|great))", re.I
+    r"\b(bye|goodbye|that's all|that is all|see you|talk (to you )?(later|soon)|"
+    r"have a (good|nice|great|lovely))",
+    re.I,
 )
 DEFAULT_TURN_TIMEOUT_S = 240.0
 

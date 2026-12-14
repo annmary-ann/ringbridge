@@ -77,6 +77,14 @@ def test_a_read_back_is_a_question_naming_what_will_happen() -> None:
     assert read_back_in("Priya, cleaning, tomorrow at 9 am. Shall I book that?", BOOK, NINE)
     assert not read_back_in("Booking tomorrow at 9 am.", BOOK, NINE)  # not a question
     assert not read_back_in("Which time suits you: 9 or 9:30?", BOOK, NINE | {"time": "11:00"})
+    # A choice is not a read-back, even if the chosen time is in it (seen with qwen3:4b).
+    five = NINE | {"time": "17:00"}
+    offer = "I found two slots for Wednesday: 5 PM and 5:30 PM. Which one would you like, Kiran?"
+    assert not read_back_in(offer, BOOK, five)
+    assert not read_back_in("Is 5 pm or 5:30 pm better for you?", BOOK, five)
+    assert not read_back_in("What time would you prefer, 5 pm?", BOOK, five)
+    assert read_back_in("Kiran Das, cleaning, Wednesday at 5 PM. Shall I book it?", BOOK, five)
+    assert read_back_in("Wednesday 6 January at 5:00 pm, is that right?", BOOK, five)
     cancel = {"current_date": "2027-01-05"}
     assert read_back_in("Shall I cancel Tuesday's appointment?", "calendar.cancel", cancel)
     assert not read_back_in("Anything else?", "calendar.cancel", cancel)

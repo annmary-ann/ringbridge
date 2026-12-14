@@ -18,8 +18,8 @@ _CONFIRM = re.compile(
     re.I,
 )
 # A caller line that answers it with anything but yes. Deliberately small: it only has to stop
-# a "no, wait" from counting as a confirmation.
-_NEGATIVE = re.compile(r"\b(no|nope|not|don'?t|wait|hold on|cancel|stop|actually)\b", re.I)
+# a "no, wait" from counting as a confirmation. Not "cancel": "yes, cancel it" is a yes.
+_NEGATIVE = re.compile(r"\b(no|nope|not|don'?t|wait|hold on|actually)\b", re.I)
 
 
 @dataclass(frozen=True)

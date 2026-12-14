@@ -298,3 +298,12 @@ def test_default_caller_url_follows_the_local_ollama() -> None:
     assert run_cmd.default_caller_url({}) == "http://localhost:11436/v1"
     env = {"RINGBRIDGE_OLLAMA_URL": "http://host:11434/"}
     assert run_cmd.default_caller_url(env) == "http://host:11434/v1"
+
+
+def test_only_leave_taking_hangs_up() -> None:
+    from ringbridge_sim.textsim import _GOODBYE
+
+    for line in ("Thanks, bye.", "Goodbye!", "See you then.", "Have a good day"):
+        assert _GOODBYE.search(line), line
+    for line in ("Confirmed. Thank you.", "Yes, that's correct. Thanks!", "Thank you, Asha."):
+        assert not _GOODBYE.search(line), line

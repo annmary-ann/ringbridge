@@ -237,3 +237,13 @@ def test_said_and_not_said_look_at_agent_turns_only(agent: AgentSpec) -> None:
 def test_a_run_that_errored_fails_every_scenario_once(agent: AgentSpec) -> None:
     [c] = evaluate(run(error="APITimeoutError: slow"), [Expect(reached="triage")], agent)
     assert (c.label, c.passed, c.detail) == ("completed", False, "APITimeoutError: slow")
+
+
+def test_a_yes_to_cancelling_is_a_confirmation(agent: AgentSpec) -> None:
+    """Seen with qwen3:4b: the caller's yes repeats the word "cancel"."""
+    r = run(
+        agent_says("Could you confirm you want to cancel Tuesday at 10 am?", "reschedule"),
+        caller_says("Yes, that's correct. I want to cancel it.", "reschedule"),
+        ToolCall("tc1", "calendar.cancel", {"date": "2027-01-05"}, "reschedule"),
+    )
+    assert check(agent, r, no_tool_before_confirmation="calendar.cancel") == (True, "")
