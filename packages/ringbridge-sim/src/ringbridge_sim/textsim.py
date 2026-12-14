@@ -38,13 +38,19 @@ log = logging.getLogger("ringbridge.sim")
 
 HANGUP = "[HANGUP]"
 # Small models sometimes append the hang-up marker too early: to their first line, or to a
-# "thank you" while the assistant is still reading a booking back. It only counts on a line
-# that takes leave; "thank you" alone doesn't.
+# "thank you" while the assistant is still reading a booking back. It counts on a line that
+# takes leave, or after the assistant has said goodbye; "thank you" alone doesn't.
 _GOODBYE = re.compile(
     r"\b(bye|goodbye|that's all|that is all|see you|talk (to you )?(later|soon)|"
-    r"have a (good|nice|great|lovely))",
+    r"have a (good|nice|great|lovely|wonderful))",
     re.I,
 )
+
+
+def hangs_up(line: str, agent_last: str) -> bool:
+    return HANGUP in line and bool(_GOODBYE.search(line) or _GOODBYE.search(agent_last))
+
+
 DEFAULT_TURN_TIMEOUT_S = 240.0
 
 Who = Literal["agent", "caller"]
@@ -362,7 +368,8 @@ async def run_one(
                 line = await asyncio.wait_for(
                     caller.reply(caller_messages(prompt, transcript), seed=seed), turn_timeout_s
                 )
-                hung_up = HANGUP in line and bool(_GOODBYE.search(line))
+                agent_turns = transcript.turns("agent")
+                hung_up = hangs_up(line, agent_turns[-1].text if agent_turns else "")
                 text = line.replace(HANGUP, "").strip()
                 if text:
                     transcript.events.append(Turn("caller", text, runtime.state.current))

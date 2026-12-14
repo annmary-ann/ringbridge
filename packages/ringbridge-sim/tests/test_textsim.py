@@ -301,9 +301,12 @@ def test_default_caller_url_follows_the_local_ollama() -> None:
 
 
 def test_only_leave_taking_hangs_up() -> None:
-    from ringbridge_sim.textsim import _GOODBYE
+    from ringbridge_sim.textsim import hangs_up
 
     for line in ("Thanks, bye.", "Goodbye!", "See you then.", "Have a good day"):
-        assert _GOODBYE.search(line), line
+        assert hangs_up(f"{line} {HANGUP}", "Is that right?"), line
+        assert not hangs_up(line, "Is that right?"), line  # no marker, no hang-up
     for line in ("Confirmed. Thank you.", "Yes, that's correct. Thanks!", "Thank you, Asha."):
-        assert not _GOODBYE.search(line), line
+        assert not hangs_up(f"{line} {HANGUP}", "Shall I book 9 am?"), line
+    # After the assistant's own goodbye, a "thanks, you too" ends it (seen looping otherwise).
+    assert hangs_up(f"Thanks, you too! {HANGUP}", "You're welcome! Have a wonderful day!")
