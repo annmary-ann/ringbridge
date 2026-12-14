@@ -7,7 +7,7 @@
 
 Ringbridge answers your calls and makes them for you. It qualifies callers, books appointments, calls leads, leaves voicemails, updates your CRM, sends the follow-up text, and hands off to a person when it should. It is self-hosted, works with any STT, LLM, TTS and SIP provider, and supports global English and Indian languages.
 
-> **Status: pre-alpha, being designed in public.** Nothing here is usable yet. Read the [architecture](docs/architecture.md) for the design.
+> **Status: pre-alpha, being designed in public.** Nothing here is usable yet. Read the [architecture](docs/architecture.md), or follow progress on the [project board](https://github.com/users/annmary-ann/projects/8).
 
 ## Why
 
