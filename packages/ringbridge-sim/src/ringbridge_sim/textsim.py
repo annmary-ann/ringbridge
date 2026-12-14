@@ -86,13 +86,25 @@ class Transition:
 
 
 @dataclass(frozen=True)
+class Held:
+    """A guardrail kept a tool call from running: it never reached the tool."""
+
+    guardrail: str
+    name: str
+    args: dict[str, Any]
+    text: str
+    node: str
+    type: Literal["held"] = "held"
+
+
+@dataclass(frozen=True)
 class Ended:
     by: Literal["agent", "caller", "turn_limit", "error"]
     reason: str
     type: Literal["end"] = "end"
 
 
-Event = Turn | ToolCall | ToolResult | Transition | Ended
+Event = Turn | ToolCall | ToolResult | Held | Transition | Ended
 
 
 @dataclass
@@ -259,6 +271,9 @@ class _Hooks:
         call_id = f"tc{self.n}"
         self.t.events.append(ToolCall(call_id, name, dict(arguments), self.node()))
         return call_id
+
+    def guardrail(self, kind: str, tool: str, arguments: dict[str, Any], detail: str) -> None:
+        self.t.events.append(Held(kind, tool, dict(arguments), detail, self.node()))
 
     def tool_result(
         self,

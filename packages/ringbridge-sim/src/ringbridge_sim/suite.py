@@ -184,6 +184,9 @@ def _transcript_lines(run: Run) -> list[str]:
             out.append(f"  tool > {e['name']}({args})")
         elif kind == "tool_result":
             out.append(f"  tool < {'ok' if e['ok'] else 'ERR'}: {e['text']}")
+        elif kind == "held":
+            args = ", ".join(f"{k}={v}" for k, v in e["args"].items())
+            out.append(f"  held > {e['name']}({args}) by {e['guardrail']}: {e['text']}")
         elif kind == "transition":
             out.append(f"  step > {e['from_node']} -> {e['to_node']}")
         elif kind == "end":

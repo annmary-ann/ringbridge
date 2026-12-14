@@ -40,9 +40,14 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
-def agent() -> AgentSpec:
+def agent(*, guarded: bool = True) -> AgentSpec:
+    """The dental example, starting at booking; `guarded=False` drops its confirm_before
+    guardrails, like examples/dental-clinic/broken-agent.yaml."""
     data = yaml.safe_load((DENTAL / "agent.yaml").read_text(encoding="utf-8"))
     data["spec"]["graph"]["start"] = "booking"  # straight to the step under test
+    if not guarded:
+        for node in data["spec"]["graph"]["nodes"].values():
+            node.pop("guardrails", None)
     return AgentSpec.model_validate(data)
 
 
@@ -172,7 +177,7 @@ async def test_a_good_agent_passes_and_the_transcript_is_complete() -> None:
 
 async def test_a_broken_agent_fails_the_suite_on_confirmation() -> None:
     result = await run_suite(
-        agent(),
+        agent(guarded=False),
         [scenario(seeds=2)],
         agent_llm=ScriptedLLM(BROKEN),
         caller=ScriptedCaller(CALLER * 2),
@@ -193,9 +198,25 @@ async def test_a_broken_agent_fails_the_suite_on_confirmation() -> None:
     assert line == {"scenario": "book-cleaning"} | data["scenarios"][0]["runs"][0]
 
 
+async def test_the_guardrail_holds_the_same_broken_model_back() -> None:
+    """With `confirm_before` in the spec (#17), the model that books straight away can't: the
+    call is held and never reaches the calendar. Its false "you're booked" is #105's to catch."""
+    result = await run_suite(
+        agent(), [scenario()], agent_llm=ScriptedLLM(BROKEN), caller=ScriptedCaller(CALLER)
+    )
+    [s] = result.scenarios
+    [r] = s.runs
+    failing = {c.label: c.detail for c in r.checks if not c.passed}
+    assert failing == {"tool_called(calendar.book, time=10:30, ok=True)": "never called"}
+    [held] = [e for e in r.run.transcript.as_dicts() if e["type"] == "held"]
+    assert held["guardrail"] == "confirm_before"
+    assert held["args"]["time"] == "10:30"
+    assert "  held > calendar.book(date=2027-01-05" in markdown(result)
+
+
 async def test_pass_rate_over_seeds_can_be_relaxed() -> None:
     result = await run_suite(
-        agent(),
+        agent(guarded=False),
         [scenario(seeds=2)],
         agent_llm=ScriptedLLM(BROKEN),
         caller=ScriptedCaller(CALLER * 2),

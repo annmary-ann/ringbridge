@@ -117,6 +117,24 @@ Each tool call and result is a call event. A result with structured data is sent
 `{"text": <what the LLM was told>, ...}`: a booking carries its `appointment`, which is what the
 `booking.created` webhook is built from ([webhooks](webhooks.md)).
 
+**Confirmation before action (`confirm_before`).** The runtime enforces it: the prompt
+alone isn't enough, since small models book the moment a caller picks a time. A guarded tool
+runs only when one of these holds:
+
+- the agent's last turn was a question that read the action back, and the caller's answer was
+  a plain yes. For a booking or a move, the read-back must name the time being booked
+  ("Tomorrow at 10:30 am, shall I book it?");
+- the call was held once and repeated after a yes. A guarded call with no read-back before it
+  doesn't run. The LLM gets the read-back to say instead ("Priya Nair, cleaning, tomorrow,
+  Tuesday 5 January at 10:30 am"), and the call runs when it is repeated with the same date and
+  time after the caller says yes.
+
+Only a plain yes counts: "yes", "sure", "that's right", "haan ji", "theek hai". Anything that
+hedges or changes the request is not a yes: "sure... actually, wait", "yes but make it 10",
+"hmm", "hold on". The latest answer counts, and each yes allows one call. A held call is logged
+(`guardrail held a tool call`) and shows in simulation transcripts as `held >`; it is not sent
+as a tool call, because nothing ran.
+
 **Limits per node:**
 
 - `max_turns`: after that many caller turns in the node, the call goes to a node with

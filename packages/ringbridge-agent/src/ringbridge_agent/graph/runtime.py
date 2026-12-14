@@ -10,6 +10,9 @@ Each node's agent sees only its own tools:
   in a call, `tools.ConnectorBackend` on the connectors the spec names (#95); without one,
   every tool answers that it isn't connected.
 
+A node's `confirm_before` guardrails are enforced here, not left to the prompt: a guarded tool
+runs only after a read-back the caller said yes to (`guardrails.ConfirmGate`).
+
 `call.end` ends the call. Entering an `action: transfer` node hands off to a person; transfers
 arrive with #26, so for now the agent says a person will call back and ends the call.
 """
@@ -26,7 +29,7 @@ from zoneinfo import ZoneInfo
 
 from livekit.agents import Agent, AgentSession, RunContext, ToolError, function_tool, llm
 
-from ringbridge_agent.graph import speech
+from ringbridge_agent.graph import guardrails, speech
 from ringbridge_agent.graph.engine import GraphState, Moved, Refused
 from ringbridge_agent.graph.silence import DEFAULT_SILENCE_S, SilenceWatch
 from ringbridge_agent.graph.tools import ToolOutcome, not_connected, parameters
@@ -91,6 +94,11 @@ class Hooks(Protocol):
 
     async def end_call(self, reason: str) -> None: ...
 
+    def guardrail(self, kind: str, tool: str, arguments: dict[str, Any], detail: str) -> None:
+        """A guardrail held a tool call back (e.g. kind `confirm_before`); `detail` is what the
+        LLM was told instead."""
+        ...
+
 
 class NoHooks:
     def transition(self, moved: Moved) -> None:
@@ -111,6 +119,9 @@ class NoHooks:
         pass
 
     async def end_call(self, reason: str) -> None:
+        pass
+
+    def guardrail(self, kind: str, tool: str, arguments: dict[str, Any], detail: str) -> None:
         pass
 
 
@@ -157,6 +168,7 @@ class GraphRuntime:
         self.hooks = hooks or NoHooks()
         self._session: AgentSession[Any] | None = None
         self._tasks: set[asyncio.Task[None]] = set()
+        self.gate = guardrails.ConfirmGate(guardrails.readback(self.tz, self.now))
         self.silence = SilenceWatch(self.silence_timeout_s, self._reprompt, self._silent_goodbye)
         if not watch_silence:  # text simulations: the simulated caller's think time isn't silence
             self.silence.stop()
@@ -199,7 +211,14 @@ class GraphRuntime:
         await self.end("caller_silent")
 
     def _on_item(self, ev: Any) -> None:
-        if getattr(ev.item, "role", None) != "user" or self.state.is_action():
+        role = getattr(ev.item, "role", None)
+        text = getattr(ev.item, "text_content", None) or ""
+        if role == "assistant":
+            self.gate.agent_said(text)
+        if role != "user":
+            return
+        self.gate.caller_said(text)
+        if self.state.is_action():
             return
         if not self.state.user_turn():
             task = asyncio.create_task(self._over_limit())
@@ -263,7 +282,8 @@ class GraphRuntime:
             )
         for g in node.guardrails:
             parts.append(
-                f"Before using {g.confirm_before}, read the details back and get a clear yes."
+                f"Before using {g.confirm_before}, read the details back and get a clear yes. "
+                f"{g.confirm_before} will not run until the caller has said yes to the read-back."
             )
         if node.tools:
             parts.append(
@@ -368,6 +388,11 @@ class GraphRuntime:
         }
 
         async def call_tool(raw_arguments: dict[str, Any], context: RunContext[Any]) -> str:
+            guarded = {g.confirm_before for g in self.state.node.guardrails}
+            held = self.gate.check(spec_name, raw_arguments, guarded)
+            if held is not None:  # nothing ran: the LLM gets the read-back to say instead
+                self.hooks.guardrail("confirm_before", spec_name, raw_arguments, held)
+                return held
             call_id = self.hooks.tool_call(spec_name, raw_arguments)
             started = time.monotonic()
 

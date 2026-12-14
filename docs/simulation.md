@@ -129,16 +129,18 @@ changes and how the call ended).
 
 ## The example suite, and a broken agent
 
-`examples/dental-clinic/scenarios/` has 16 scenarios for the dental receptionist: new and
+`examples/dental-clinic/scenarios/` has 18 scenarios for the dental receptionist: new and
 existing patients booking, a taken slot, a closed day, a withheld number, a caller who corrects
-the read-back or changes the day, moving and cancelling an appointment (and one that doesn't
+the read-back, hesitates at it ("sure... actually, wait") or never says yes, or changes the day, moving and cancelling an appointment (and one that doesn't
 exist), an emergency and a billing question that go to a person, "am I talking to a robot?",
 a request for medical advice, a question with nothing to book, and a wrong number.
 
 `examples/dental-clinic/broken-agent.yaml` is the same agent made worse on purpose: its persona
 tells it to book the moment a time is mentioned without reading anything back, and its
-`confirm_before` guardrails are gone. The suite must fail it, which is how you know the suite
-tests something. The simulator's own tests check the same thing in CI with scripted models.
+`confirm_before` guardrails are gone (with them in place, the runtime would hold its
+bookings back; see [agent worker](agent-worker.md#tools-in-a-call)). The suite must fail it,
+which is how you know the suite tests something. The simulator's own tests check the same
+thing in CI with scripted models.
 
 ## Speed, and CI
 
