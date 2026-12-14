@@ -387,6 +387,8 @@ async def _book(b: ConnectorBackend, p: Any, args: Mapping[str, Any], key: str) 
     start = b._at(_parse_date(_required(args, "date")), _parse_time(_required(args, "time")))
     minutes = _int(args, "duration_min", DEFAULT_DURATION_MIN, 5, 480)
     phone, email = b._person(args)
+    if phone is None and email is None:  # nobody could reach them about the booking
+        raise _AskAgainError("There is no caller ID. Ask for their phone number and pass it.")
     attendee = Attendee(name=_required(args, "name"), phone=phone, email=email)
     request = BookingRequest(
         start=start,

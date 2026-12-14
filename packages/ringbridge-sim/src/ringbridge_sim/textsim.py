@@ -27,6 +27,7 @@ from typing import Any, Literal, Protocol
 import httpx
 
 from ringbridge_agent import call as agent_call
+from ringbridge_agent.graph import speech
 from ringbridge_agent.graph.engine import Moved
 from ringbridge_agent.graph.runtime import GraphRuntime
 from ringbridge_agent.graph.tools import ConnectorBackend
@@ -175,7 +176,8 @@ def caller_prompt(scenario: Scenario, agent: AgentSpec) -> str:
         f"You are role-playing a person phoning a business ({business}). Stay in character.\n\n"
         f"Who you are: {c.persona.strip()}\n"
         f"What you want: {c.goal.strip()}\n"
-        f"{phone} It is {now:%A} {now.day} {now:%B %Y}, {now:%H:%M}.\n\n"
+        f"{phone} It is {now:%A} {now.day} {now:%B %Y}, {now:%H:%M}. The next 7 days: "
+        f"{speech.week(now.date())}.\n\n"
         "Rules:\n"
         "- You are the CALLER. The other side is the business's phone assistant.\n"
         f"- Speak like a real person on the phone, in {language}: one or two short sentences, "

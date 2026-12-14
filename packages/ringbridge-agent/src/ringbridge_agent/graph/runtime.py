@@ -275,6 +275,11 @@ class GraphRuntime:
                     f"The caller ID is {self.caller}. Don't ask for their phone number, and leave "
                     "phone out of tool calls unless they give a different number."
                 )
+            elif any(t.split(".")[0] in ("calendar", "crm") for t in node.tools):
+                parts.append(
+                    "There is no caller ID. Get the caller's phone number before booking, and "
+                    "pass it as phone in every tool call."
+                )
             if any(t.startswith("calendar.") for t in node.tools):
                 parts.append(
                     speech.today_line(self.now(), self.tz)

@@ -78,15 +78,23 @@ def test_times_are_said_the_way_people_say_them() -> None:
     assert speech.clock(datetime(2027, 1, 5, 12, 0, tzinfo=IST), IST) == "12 pm"
     assert speech.clock(datetime(2027, 1, 5, 0, 15, tzinfo=IST), IST) == "12:15 am"
     today = date(2027, 1, 4)
-    assert speech.day(today, today) == "today"
-    assert speech.day(date(2027, 1, 5), today) == "tomorrow"
+    assert speech.day(today, today) == "today, Monday 4 January"
+    assert speech.day(date(2027, 1, 5), today) == "tomorrow, Tuesday 5 January"
+    assert speech.day(date(2028, 1, 5), today) == "Wednesday 5 January 2028"
+    assert speech.week(today, 3) == (
+        "Tuesday 5 January is 2027-01-05; Wednesday 6 January is 2027-01-06; "
+        "Thursday 7 January is 2027-01-07"
+    )
     assert speech.day(date(2027, 1, 7), today) == "Thursday 7 January"
     assert speech.day(date(2028, 1, 7), today) == "Friday 7 January 2028"
     # UTC in, business time out.
     utc = datetime(2027, 1, 5, 4, 0, tzinfo=ZoneInfo("UTC"))
-    assert speech.when(utc, IST, NOW) == "tomorrow at 9:30 am"
+    assert speech.when(utc, IST, NOW) == "tomorrow, Tuesday 5 January at 9:30 am"
     assert speech.exact(utc, IST) == "[date 2027-01-05, time 09:30]"
-    assert "Monday 4 January 2027 (2027-01-04)" in speech.today_line(NOW, IST)
+    line = speech.today_line(NOW, IST)
+    assert "Monday 4 January 2027 (2027-01-04)" in line
+    assert "Thursday 7 January is 2027-01-07" in line
+    assert "Monday 11 January is 2027-01-11" in line  # a week ahead, not today again
 
 
 # ---------------------------------------------------------------- calendar
@@ -96,9 +104,11 @@ async def test_availability_lists_free_times_in_words_and_exact_values() -> None
     call = Calls(backend())
     out = await call("calendar.availability", date="2027-01-05", to_time="11:30")
     assert out.ok
-    assert out.say.startswith("Free times: tomorrow at 9 am [date 2027-01-05, time 09:00];")
+    assert out.say.startswith(
+        "Free times: tomorrow, Tuesday 5 January at 9 am [date 2027-01-05, time 09:00];"
+    )
     assert "10 am" not in out.say  # Ravi has it
-    assert "tomorrow at 10:30 am [date 2027-01-05, time 10:30]" in out.say
+    assert "tomorrow, Tuesday 5 January at 10:30 am [date 2027-01-05, time 10:30]" in out.say
     assert out.data is not None
     assert len(out.data["slots"]) == 4  # 9:00, 9:30, 10:30, 11:00 (Ravi has 10:00)
 
@@ -122,7 +132,8 @@ async def test_book_uses_the_caller_id_and_reports_the_appointment() -> None:
     )
     assert out.ok
     assert (
-        out.say == "Booked for Priya Nair, tomorrow at 10:30 am. Tell the caller it is confirmed."
+        out.say == "Booked for Priya Nair, tomorrow, Tuesday 5 January at 10:30 am. "
+        "Tell the caller it is confirmed."
     )
     assert out.data is not None
     appt = out.data["appointment"]
@@ -133,10 +144,32 @@ async def test_book_uses_the_caller_id_and_reports_the_appointment() -> None:
     assert [a.id for a in found] == [appt["id"]]
 
 
+async def test_book_with_no_caller_id_needs_a_number_or_email() -> None:
+    tools = backend(caller=None)
+    call = Calls(tools)
+    out = await call("calendar.book", date="2027-01-05", time="10:30", name="Sanjay Kumar")
+    assert not out.ok
+    assert out.say.startswith("There is no caller ID. Ask for their phone number and pass it.")
+    booked = await calendar_of(tools).find_appointments(after=NOW)
+    assert all(a.attendee.name != "Sanjay Kumar" for a in booked)
+    given = await call(
+        "calendar.book",
+        date="2027-01-05",
+        time="10:30",
+        name="Sanjay Kumar",
+        phone="+91 98222 23333",
+    )
+    assert given.ok
+    assert given.data is not None
+    assert given.data["appointment"]["attendee"]["phone"] == "+919822223333"
+
+
 async def test_a_taken_time_comes_back_with_the_nearest_free_ones() -> None:
     out = await Calls(backend())("calendar.book", date="2027-01-05", time="10:00", name="Priya")
     assert not out.ok
-    assert out.say.startswith("tomorrow at 10 am is not free. The nearest free times are:")
+    assert out.say.startswith(
+        "tomorrow, Tuesday 5 January at 10 am is not free. The nearest free times are:"
+    )
     assert "[date 2027-01-05, time 10:30]" in out.say
     assert "book only after the caller picks one" in out.say
 
@@ -165,8 +198,10 @@ async def test_the_idempotency_key_is_call_id_and_tool_call_id() -> None:
 
 async def test_bad_arguments_are_sent_back_to_ask_the_caller() -> None:
     call = Calls(backend(caller=None))
-    no_phone = await call("calendar.book", date="2027-01-05", time="11:00", name="Priya")
-    assert no_phone.ok  # a booking needs a name; the phone is optional
+    by_email = await call(
+        "calendar.book", date="2027-01-05", time="11:00", name="Priya", email="p@example.com"
+    )
+    assert by_email.ok  # with no caller ID, a number or an email is enough
     bad_date = await call("calendar.book", date="next Tuesday", time="11:00", name="Priya")
     assert not bad_date.ok
     assert "'next Tuesday' is not a date as YYYY-MM-DD." in bad_date.say
@@ -186,7 +221,8 @@ async def test_reschedule_and_cancel_find_the_callers_appointment() -> None:
     moved = await call("calendar.reschedule", new_date="2027-01-06", new_time="11:00")
     assert moved.ok
     assert moved.say == (
-        "Moved from tomorrow at 10 am to Wednesday 6 January at 11 am. Tell the caller."
+        "Moved from tomorrow, Tuesday 5 January at 10 am "
+        "to Wednesday 6 January at 11 am. Tell the caller."
     )
     cancelled = await call("calendar.cancel")
     assert cancelled.ok
