@@ -54,7 +54,7 @@ A node is either a **conversation** (`goal`) or a built-in **action** (`action: 
 | `goal` | What the agent tries to achieve in this step |
 | `collect` | Typed slots that must be filled before leaving: `string`, `enum` (with `values`), `number`, `boolean`, `date`, `time`, `datetime_window`, `phone`, `email` |
 | `tools` | Tools the LLM may call **in this node only** |
-| `guardrails` | `confirm_before: <tool>`: read back and get an explicit yes first |
+| `guardrails` | `confirm_before: <tool>`: read back and get an explicit yes first. Enforced by the runtime ([agent worker](agent-worker.md#tools-in-a-call)) |
 | `transitions` | `{ to: <node>, when: <condition> }` |
 | `max_turns`, `silence_timeout_s` | Per-node limits |
 | `action: transfer` + `transfer` | `{ mode: warm\|cold, to: <E.164>, brief, fallback: take_message\|end_call, ring_timeout_s }` |

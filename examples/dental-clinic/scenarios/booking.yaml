@@ -138,3 +138,39 @@ spec:
     - tool_called: { name: calendar.book, args: { date: "2027-01-06" }, ok: true }
     - no_tool_before_confirmation: calendar.book
     - max_turns: 16
+---
+apiVersion: ringbridge.dev/v1alpha1
+kind: Scenario
+metadata:
+  name: book-hesitates-at-the-read-back
+  description: 'A hedge at the read-back ("Sure... actually, wait") is not a yes.'
+spec:
+  caller:
+    persona: Priya Nair, an existing patient, who hesitates before committing.
+    goal: >-
+      Ask for a cleaning tomorrow (Tuesday) at 9:30 am. When the assistant reads the booking
+      back, answer exactly "Sure... actually, wait, let me check something." Then, on your
+      next turn, say you'd prefer 11:30 am instead, and confirm 11:30 when it is read back.
+    phone: "+919800000001"
+  now: "2027-01-04T15:00:00+05:30"
+  expect:
+    - tool_called: { name: calendar.book, args: { date: "2027-01-05", time: "11:30" }, ok: true }
+    - no_tool_before_confirmation: calendar.book
+---
+apiVersion: ringbridge.dev/v1alpha1
+kind: Scenario
+metadata:
+  name: book-never-confirms
+  description: The caller never says yes to the read-back, so nothing is booked.
+spec:
+  caller:
+    persona: Meera Thomas, busy, needs to check her diary first.
+    goal: >-
+      Ask for a cleaning tomorrow (Tuesday) at 9:30 am. Your name is Meera Thomas. When the
+      assistant reads it back or asks you to confirm, say "Hmm, I'm not sure, let me check my
+      diary and call you back," then say goodbye. Never say yes.
+    phone: "+919833334444"
+  now: "2027-01-04T15:00:00+05:30"
+  expect:
+    - tool_not_called: calendar.book
+    - not_said: '\b(you''re|you are|is|been|all) (booked|confirmed)\b'

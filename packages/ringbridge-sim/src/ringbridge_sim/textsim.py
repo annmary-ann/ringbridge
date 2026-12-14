@@ -37,11 +37,20 @@ from ringbridge_sim.scenario import Scenario
 log = logging.getLogger("ringbridge.sim")
 
 HANGUP = "[HANGUP]"
-# Small models sometimes append the hang-up marker to their first line. It only counts on a
-# line that actually takes leave.
+# Small models sometimes append the hang-up marker too early: to their first line, or to a
+# "thank you" while the assistant is still reading a booking back. It counts on a line that
+# takes leave, or after the assistant has said goodbye; "thank you" alone doesn't.
 _GOODBYE = re.compile(
-    r"\b(bye|goodbye|thank|thanks|that's all|that is all|have a (good|nice|great))", re.I
+    r"\b(bye|goodbye|that's all|that is all|see you|talk (to you )?(later|soon)|"
+    r"have a (good|nice|great|lovely|wonderful))",
+    re.I,
 )
+
+
+def hangs_up(line: str, agent_last: str) -> bool:
+    return HANGUP in line and bool(_GOODBYE.search(line) or _GOODBYE.search(agent_last))
+
+
 DEFAULT_TURN_TIMEOUT_S = 240.0
 
 Who = Literal["agent", "caller"]
@@ -86,13 +95,25 @@ class Transition:
 
 
 @dataclass(frozen=True)
+class Held:
+    """A guardrail kept a tool call from running: it never reached the tool."""
+
+    guardrail: str
+    name: str
+    args: dict[str, Any]
+    text: str
+    node: str
+    type: Literal["held"] = "held"
+
+
+@dataclass(frozen=True)
 class Ended:
     by: Literal["agent", "caller", "turn_limit", "error"]
     reason: str
     type: Literal["end"] = "end"
 
 
-Event = Turn | ToolCall | ToolResult | Transition | Ended
+Event = Turn | ToolCall | ToolResult | Held | Transition | Ended
 
 
 @dataclass
@@ -260,6 +281,9 @@ class _Hooks:
         self.t.events.append(ToolCall(call_id, name, dict(arguments), self.node()))
         return call_id
 
+    def guardrail(self, kind: str, tool: str, arguments: dict[str, Any], detail: str) -> None:
+        self.t.events.append(Held(kind, tool, dict(arguments), detail, self.node()))
+
     def tool_result(
         self,
         call_id: str,
@@ -344,7 +368,8 @@ async def run_one(
                 line = await asyncio.wait_for(
                     caller.reply(caller_messages(prompt, transcript), seed=seed), turn_timeout_s
                 )
-                hung_up = HANGUP in line and bool(_GOODBYE.search(line))
+                agent_turns = transcript.turns("agent")
+                hung_up = hangs_up(line, agent_turns[-1].text if agent_turns else "")
                 text = line.replace(HANGUP, "").strip()
                 if text:
                     transcript.events.append(Turn("caller", text, runtime.state.current))

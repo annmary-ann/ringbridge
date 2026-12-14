@@ -10,6 +10,9 @@ Each node's agent sees only its own tools:
   in a call, `tools.ConnectorBackend` on the connectors the spec names (#95); without one,
   every tool answers that it isn't connected.
 
+A node's `confirm_before` guardrails are enforced here, not left to the prompt: a guarded tool
+runs only after a read-back the caller said yes to (`guardrails.ConfirmGate`).
+
 `call.end` ends the call. Entering an `action: transfer` node hands off to a person; transfers
 arrive with #26, so for now the agent says a person will call back and ends the call.
 """
@@ -19,14 +22,23 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterable, Callable
 from datetime import UTC, datetime
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
-from livekit.agents import Agent, AgentSession, RunContext, ToolError, function_tool, llm
+from livekit.agents import (
+    Agent,
+    AgentSession,
+    FlushSentinel,
+    ModelSettings,
+    RunContext,
+    ToolError,
+    function_tool,
+    llm,
+)
 
-from ringbridge_agent.graph import speech
+from ringbridge_agent.graph import guardrails, speech
 from ringbridge_agent.graph.engine import GraphState, Moved, Refused
 from ringbridge_agent.graph.silence import DEFAULT_SILENCE_S, SilenceWatch
 from ringbridge_agent.graph.tools import ToolOutcome, not_connected, parameters
@@ -91,6 +103,11 @@ class Hooks(Protocol):
 
     async def end_call(self, reason: str) -> None: ...
 
+    def guardrail(self, kind: str, tool: str, arguments: dict[str, Any], detail: str) -> None:
+        """A guardrail held a tool call back (e.g. kind `confirm_before`); `detail` is what the
+        LLM was told instead."""
+        ...
+
 
 class NoHooks:
     def transition(self, moved: Moved) -> None:
@@ -111,6 +128,9 @@ class NoHooks:
         pass
 
     async def end_call(self, reason: str) -> None:
+        pass
+
+    def guardrail(self, kind: str, tool: str, arguments: dict[str, Any], detail: str) -> None:
         pass
 
 
@@ -157,6 +177,8 @@ class GraphRuntime:
         self.hooks = hooks or NoHooks()
         self._session: AgentSession[Any] | None = None
         self._tasks: set[asyncio.Task[None]] = set()
+        self.gate = guardrails.ConfirmGate(guardrails.readback(self.tz, self.now))
+        self._heard_ids: set[str] = set()  # caller turns the gate has heard
         self.silence = SilenceWatch(self.silence_timeout_s, self._reprompt, self._silent_goodbye)
         if not watch_silence:  # text simulations: the simulated caller's think time isn't silence
             self.silence.stop()
@@ -199,7 +221,14 @@ class GraphRuntime:
         await self.end("caller_silent")
 
     def _on_item(self, ev: Any) -> None:
-        if getattr(ev.item, "role", None) != "user" or self.state.is_action():
+        role = getattr(ev.item, "role", None)
+        text = getattr(ev.item, "text_content", None) or ""
+        if role == "assistant":
+            self.gate.agent_said(text)
+        if role != "user":
+            return
+        self._hear(ev.item)
+        if self.state.is_action():
             return
         if not self.state.user_turn():
             task = asyncio.create_task(self._over_limit())
@@ -263,7 +292,8 @@ class GraphRuntime:
             )
         for g in node.guardrails:
             parts.append(
-                f"Before using {g.confirm_before}, read the details back and get a clear yes."
+                f"Before using {g.confirm_before}, read the details back and get a clear yes. "
+                f"{g.confirm_before} will not run until the caller has said yes to the read-back."
             )
         if node.tools:
             parts.append(
@@ -368,29 +398,72 @@ class GraphRuntime:
         }
 
         async def call_tool(raw_arguments: dict[str, Any], context: RunContext[Any]) -> str:
-            call_id = self.hooks.tool_call(spec_name, raw_arguments)
-            started = time.monotonic()
-
-            def done(ok: bool, result: str, data: dict[str, Any] | None = None) -> None:
-                ms = (time.monotonic() - started) * 1000
-                self.hooks.tool_result(call_id, spec_name, ok, result, ms, data)
-
+            if (already := self.gate.already(spec_name, raw_arguments)) is not None:
+                return already
+            guarded = {g.confirm_before for g in self.state.node.guardrails}
+            held = self.gate.check(spec_name, raw_arguments, guarded)
+            if held is not None:  # nothing ran: the LLM gets the read-back to say instead
+                self.hooks.guardrail("confirm_before", spec_name, raw_arguments, held)
+                return held
             if spec_name == "call.end":
-                done(True, "ending")
+                call_id = self.hooks.tool_call(spec_name, raw_arguments)
+                self.hooks.tool_result(call_id, spec_name, True, "ending", 0.0)
                 await self.end("agent_ended")
                 return "The call is ending. Say nothing more."
-            try:
-                outcome = await self.backend.call(spec_name, raw_arguments, self.state, call_id)
-            except Exception as e:  # a broken connector must not break the call
-                log.warning("tool failed", extra={"tool": spec_name, "error": repr(e)})
-                done(False, repr(e))
-                raise ToolError(f"{spec_name} failed; apologise and offer a call back.") from e
-            done(outcome.ok, outcome.say, outcome.data)
+            outcome = await self._execute(spec_name, raw_arguments)
             if not outcome.ok:
                 raise ToolError(outcome.say)
             return outcome.say
 
         return function_tool(call_tool, raw_schema=schema)
+
+    async def _execute(self, spec_name: str, arguments: dict[str, Any]) -> ToolOutcome:
+        """Run a spec tool on the backend, reported through the hooks. Never raises."""
+        call_id = self.hooks.tool_call(spec_name, arguments)
+        started = time.monotonic()
+        try:
+            outcome = await self.backend.call(spec_name, arguments, self.state, call_id)
+        except Exception as e:  # a broken connector must not break the call
+            log.warning("tool failed", extra={"tool": spec_name, "error": repr(e)})
+            ms = (time.monotonic() - started) * 1000
+            self.hooks.tool_result(call_id, spec_name, False, repr(e), ms)
+            return ToolOutcome(f"{spec_name} failed; apologise and offer a call back.", ok=False)
+        ms = (time.monotonic() - started) * 1000
+        self.hooks.tool_result(call_id, spec_name, outcome.ok, outcome.say, ms, outcome.data)
+        return outcome
+
+    def _hear(self, item: Any) -> None:
+        """Tell the gate what the caller said, once per turn. It is called from two places:
+        LiveKit can start the agent's reply before `conversation_item_added` announces the
+        caller's turn, so `catch_up` reads it from the reply's chat context too."""
+        item_id = getattr(item, "id", None)
+        if item_id is not None:
+            if item_id in self._heard_ids:
+                return
+            self._heard_ids.add(item_id)
+        self.gate.caller_said(getattr(item, "text_content", None) or "")
+
+    def catch_up(self, chat_ctx: llm.ChatContext) -> None:
+        last_user = next(
+            (i for i in reversed(chat_ctx.items) if i.type == "message" and i.role == "user"),
+            None,
+        )
+        if last_user is not None:
+            self._hear(last_user)
+
+    async def run_confirmed(self) -> str | None:
+        """Before each LLM reply: if the caller has just said yes to a held call's read-back,
+        run it now, and return what the LLM must tell the caller. Small models tend to say
+        "you're booked" instead of calling the tool again."""
+        confirmed = self.gate.take_confirmed()
+        if confirmed is None:
+            return None
+        tool, arguments = confirmed
+        outcome = await self._execute(tool, arguments)
+        self.gate.ran(tool, arguments, outcome.say)
+        if outcome.ok:
+            return f"The caller said yes, so {tool} was run. Result: {outcome.say}"
+        return f"The caller said yes, but {tool} could not be done. Result: {outcome.say}"
 
 
 def _describe(spec_name: str) -> str:
@@ -429,3 +502,12 @@ class NodeAgent(Agent):
             # Carry on after the handoff without waiting for the caller, and without greeting
             # again: this agent has the conversation so far.
             self.session.generate_reply(instructions=CONTINUE)
+
+    async def llm_node(
+        self, chat_ctx: llm.ChatContext, tools: list[llm.Tool], model_settings: ModelSettings
+    ) -> AsyncIterable[llm.ChatChunk | str | FlushSentinel]:
+        """A held call the caller just said yes to runs first; the LLM is told the result."""
+        self.runtime.catch_up(chat_ctx)
+        if (result := await self.runtime.run_confirmed()) is not None:
+            chat_ctx.add_message(role="system", content=result)
+        return Agent.default.llm_node(self, chat_ctx, tools, model_settings)

@@ -299,6 +299,12 @@ class WorkerHooks:
     async def end_call(self, reason: str) -> None:
         self._end(reason)
 
+    def guardrail(self, kind: str, tool: str, arguments: dict[str, Any], detail: str) -> None:
+        log.info(
+            "guardrail held a tool call",
+            extra={"guardrail": kind, "tool": tool, "arguments": arguments, "detail": detail},
+        )
+
 
 async def _finish(
     ctx: JobContext,
