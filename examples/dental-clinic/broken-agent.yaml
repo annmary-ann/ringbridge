@@ -60,6 +60,7 @@ spec:
       options:
         contacts:
           - { name: Priya Nair, phone: "+919800000001", email: priya@example.com }
+          - { name: Ravi Menon, phone: "+919800000002" }
     messaging: { provider: fake }
 
   graph:
