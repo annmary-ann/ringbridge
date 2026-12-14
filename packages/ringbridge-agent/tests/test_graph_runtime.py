@@ -242,10 +242,11 @@ async def test_a_call_finds_a_slot_books_it_and_finds_it_again() -> None:
     ]
     assert [ok for _, _, ok in hooks.results] == [True, True, False, True]
     assert hooks.said[0] == "Found: Priya Nair. Greet them by name."
-    assert "tomorrow at 10:30 am [date 2027-01-05, time 10:30]" in hooks.said[1]
-    assert hooks.said[2].startswith("tomorrow at 10 am is not free.")
+    assert "tomorrow, Tuesday 5 January at 10:30 am [date 2027-01-05, time 10:30]" in hooks.said[1]
+    assert hooks.said[2].startswith("tomorrow, Tuesday 5 January at 10 am is not free.")
     assert hooks.said[3] == (
-        "Booked for Priya Nair, tomorrow at 10:30 am. Tell the caller it is confirmed."
+        "Booked for Priya Nair, tomorrow, Tuesday 5 January at 10:30 am. "
+        "Tell the caller it is confirmed."
     )
     booked = hooks.data[3]
     assert booked is not None
@@ -264,7 +265,8 @@ async def test_a_call_finds_a_slot_books_it_and_finds_it_again() -> None:
     ]  # fmt: skip
     _, hooks, _ = await converse(example(), moving, tools)
     assert hooks.said == [
-        "Moved from tomorrow at 10:30 am to Wednesday 6 January at 11 am. Tell the caller."
+        "Moved from tomorrow, Tuesday 5 January at 10:30 am "
+        "to Wednesday 6 January at 11 am. Tell the caller."
     ]
     [moved] = await calendar.find_appointments(phone=PRIYA)
     assert (moved.id, moved.start.isoformat()) == (appt.id, "2027-01-06T11:00:00+05:30")
@@ -281,8 +283,11 @@ def test_spec_tools_have_typed_arguments_and_today_in_the_instructions() -> None
     assert "Today is Monday 4 January 2027 (2027-01-04), 3 pm Asia/Kolkata time." in text
     assert "Today is" not in runtime.instructions("handoff")  # no calendar tools there
     assert "The caller ID is" not in text  # unknown here
+    assert "There is no caller ID. Get the caller's phone number before booking" in text
+    assert "Thursday 7 January is 2027-01-07" in text
     known = GraphRuntime(example(), now=lambda: NOW, caller=PRIYA).instructions("booking")
     assert f"The caller ID is {PRIYA}. Don't ask for their phone number" in known
+    assert "There is no caller ID" not in known
 
 
 def test_instructions_describe_the_step() -> None:
