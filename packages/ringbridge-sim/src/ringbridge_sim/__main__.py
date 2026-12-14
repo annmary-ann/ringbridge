@@ -69,6 +69,7 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--turn-timeout", type=float, default=240, help="Seconds per model reply")
     s.add_argument("--out", type=Path, help="Write the full results, transcripts too, as JSON")
     s.add_argument("--markdown", type=Path, help="Write the Markdown report here too")
+    s.add_argument("--log", type=Path, help="Append each run as a JSON line the moment it finishes")
 
     b = sub.add_parser("bench", help="Call an agent N times and measure latency")
     b.add_argument(
@@ -127,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
                 turn_timeout_s=a.turn_timeout,
                 out=a.out,
                 markdown=a.markdown,
+                log=a.log,
             )
         )
     if a.command == "report":

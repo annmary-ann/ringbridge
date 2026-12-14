@@ -117,20 +117,23 @@ def to_json(result: SuiteResult) -> dict[str, Any]:
                 "pass_rate": round(s.pass_rate, 3),
                 "required": s.required,
                 "passed": s.passed,
-                "runs": [
-                    {
-                        "seed": r.run.seed,
-                        "passed": r.passed,
-                        "duration_s": r.run.duration_s,
-                        "visited": sorted(r.run.visited),
-                        "checks": [vars(c) for c in r.checks],
-                        "transcript": r.run.transcript.as_dicts(),
-                    }
-                    for r in s.runs
-                ],
+                "runs": [run_json(r) for r in s.runs],
             }
             for s in result.scenarios
         ],
+    }
+
+
+def run_json(r: RunResult, *, named: bool = False) -> dict[str, Any]:
+    """One run as the JSON report has it; `named` adds the scenario (a line of `--log`)."""
+    head: dict[str, Any] = {"scenario": r.run.scenario} if named else {}
+    return head | {
+        "seed": r.run.seed,
+        "passed": r.passed,
+        "duration_s": r.run.duration_s,
+        "visited": sorted(r.run.visited),
+        "checks": [vars(c) for c in r.checks],
+        "transcript": r.run.transcript.as_dicts(),
     }
 
 

@@ -19,7 +19,7 @@ from livekit.agents import DEFAULT_API_CONNECT_OPTIONS, APIConnectOptions, llm
 from ringbridge_core.spec import AgentSpec
 from ringbridge_sim import run as run_cmd
 from ringbridge_sim.scenario import Scenario
-from ringbridge_sim.suite import markdown, run_suite, to_json
+from ringbridge_sim.suite import markdown, run_json, run_suite, to_json
 from ringbridge_sim.textsim import (
     HANGUP,
     OpenAICompatibleCaller,
@@ -189,6 +189,8 @@ async def test_a_broken_agent_fails_the_suite_on_confirmation() -> None:
     data = to_json(result)
     assert data["passed"] is False
     assert data["scenarios"][0]["runs"][0]["transcript"][0]["type"] == "turn"
+    line = run_json(s.runs[0], named=True)  # what --log writes as each run ends
+    assert line == {"scenario": "book-cleaning"} | data["scenarios"][0]["runs"][0]
 
 
 async def test_pass_rate_over_seeds_can_be_relaxed() -> None:

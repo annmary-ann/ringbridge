@@ -8,6 +8,7 @@ account is needed. Exit status: 0 when every scenario meets its pass rate, 1 whe
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from collections.abc import Mapping
@@ -16,7 +17,7 @@ from pathlib import Path
 
 from ringbridge_core.spec import load_file
 from ringbridge_sim.scenario import ScenarioError, load
-from ringbridge_sim.suite import RunResult, markdown, run_suite, write_json
+from ringbridge_sim.suite import RunResult, markdown, run_json, run_suite, write_json
 from ringbridge_sim.textsim import OpenAICompatibleCaller
 
 DEFAULT_CALLER_MODEL = "qwen3:4b-instruct"
@@ -41,6 +42,7 @@ class Options:
     turn_timeout_s: float = 240.0
     out: Path | None = None
     markdown: Path | None = None
+    log: Path | None = None
 
 
 def main(opts: Options, env: Mapping[str, str] | None = None) -> int:
@@ -88,7 +90,13 @@ def main(opts: Options, env: Mapping[str, str] | None = None) -> int:
         file=sys.stderr,
     )
 
+    if opts.log is not None:
+        opts.log.write_text("", encoding="utf-8")
+
     def progress(r: RunResult) -> None:
+        if opts.log is not None:  # each run lands as it finishes, so a killed suite leaves them
+            with opts.log.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(run_json(r, named=True), default=str) + "\n")
         mark = "pass" if r.passed else "FAIL"
         failing = [c.label for c in r.checks if not c.passed]
         why = f"  {'; '.join(failing)}" if failing else ""

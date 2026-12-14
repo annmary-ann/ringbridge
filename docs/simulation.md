@@ -124,7 +124,8 @@ changes and how the call ended).
 | `--min-pass-rate R` | each scenario's own | Required pass rate for every scenario |
 | `--concurrency N` | `1` | Simulated calls at once. A local CPU model serves one at a time anyway |
 | `--turn-timeout S` | `240` | Seconds allowed for any one model reply |
-| `--out FILE`, `--markdown FILE` | | Write the results |
+| `--out FILE`, `--markdown FILE` | | Write the results when the suite ends |
+| `--log FILE` | | Append each run, with its transcript, as one JSON line the moment it finishes. A suite that is stopped partway still leaves these |
 
 ## The example suite, and a broken agent
 

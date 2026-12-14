@@ -489,6 +489,10 @@ def sim_run(
         Path | None, typer.Option(help="Write full results, with transcripts, as JSON.")
     ] = None,
     markdown: Annotated[Path | None, typer.Option(help="Also write the report here.")] = None,
+    log: Annotated[
+        Path | None,
+        typer.Option(help="Append each run as a JSON line as it finishes; kept if the suite dies."),
+    ] = None,
 ) -> None:
     """Run scenarios in text mode: an LLM plays each caller against the agent's graph and
     connectors. Exits 1 if a scenario misses its pass rate (docs/simulation.md)."""
@@ -510,6 +514,7 @@ def sim_run(
             turn_timeout_s=turn_timeout,
             out=out,
             markdown=markdown,
+            log=log,
         )
     )
     if code:
