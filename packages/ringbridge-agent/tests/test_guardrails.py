@@ -90,7 +90,8 @@ def test_a_read_back_is_a_question_naming_what_will_happen() -> None:
     assert not read_back_in("Anything else?", "calendar.cancel", cancel)
     move = {"new_date": "2027-01-06", "new_time": "11:00"}
     assert read_back_in("Move it to Wednesday at 11 am?", "calendar.reschedule", move)
-    assert not read_back_in("Is that OK?", "crm.log_call", {})  # no read-back known: hold
+    assert read_back_in("Is that OK?", "crm.log_call", {})  # no read-back known: a question
+    assert not read_back_in("Logged.", "crm.log_call", {})
 
 
 def test_unguarded_tools_always_run() -> None:
@@ -116,16 +117,37 @@ def test_a_call_without_a_read_back_is_held_until_the_caller_says_yes() -> None:
     held = g.check(BOOK, NINE, GUARDED)
     assert held == (
         "Not done yet: calendar.book needs the caller's yes first. Read this back and ask if it "
-        'is right: "Priya Nair, cleaning, tomorrow, Tuesday 5 January at 9 am". Call '
-        "calendar.book again with the same details only after they clearly say yes."
+        'is right: "Priya Nair, cleaning, tomorrow, Tuesday 5 January at 9 am". When they '
+        "clearly say yes, it will be done and you will get the result; don't say it is done "
+        "before then."
     )
     # Called again before the caller answered: still held.
     still = g.check(BOOK, NINE, GUARDED)
     assert still is not None
     assert "waiting for the caller's answer" in still
-    g.agent_said("Priya Nair, cleaning, tomorrow at 9. Is that right?")
+    assert g.take_confirmed() is None
+    g.agent_said("Priya Nair, cleaning, tomorrow, Tuesday 5 January at 9 am. Is that right?")
     g.caller_said("Yes.")
-    assert g.check(BOOK, NINE | {"time": "9:00", "notes": "first visit"}, GUARDED) is None
+    # The runtime runs the held call itself, once, then answers a repeat without running it.
+    assert g.take_confirmed() == (BOOK, NINE)
+    assert g.take_confirmed() is None
+    g.ran(BOOK, NINE, "Booked for Priya Nair.")
+    again = g.already(BOOK, NINE | {"time": "9:00"})
+    assert again == (
+        "Already done when the caller said yes: Booked for Priya Nair. Don't call calendar.book "
+        "again for this."
+    )
+    assert g.already(BOOK, NINE | {"time": "10:00"}) is None
+    g.caller_said("Thanks!")  # a new turn: the result no longer answers repeat calls
+    assert g.already(BOOK, NINE) is None
+
+
+def test_a_yes_counts_only_after_the_held_call_was_read_back() -> None:
+    g = gate()
+    assert g.check(BOOK, NINE, GUARDED) is not None
+    g.agent_said("Done, you're booked!")  # the model ignored the hold: no read-back
+    g.caller_said("Yes please.")
+    assert g.take_confirmed() is None
 
 
 def test_sure_actually_wait_never_books() -> None:

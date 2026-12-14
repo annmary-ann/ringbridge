@@ -6,11 +6,13 @@ book the moment the caller picks a time. A guarded call runs when either
 
 - the agent's last turn was a question that read the action back (for a booking: it names the
   time being booked) and the caller's answer was a yes; or
-- it was held once: the tool returned a read-back for the agent to say, and it is called again
-  with the same details after the caller said yes to that.
+- it was held: the tool returned a read-back for the agent to say, the agent said it, and the
+  caller said yes to it.
 
 Only a plain yes counts (`classify`): "sure... actually, wait" is not one. Each yes allows one
-call.
+call. A held call that the caller says yes to is run by the runtime itself, before the LLM's
+next reply (`GraphRuntime.run_confirmed`): small models often say "you're booked" instead of
+calling the tool again.
 """
 
 from __future__ import annotations
@@ -83,9 +85,17 @@ def key_of(tool: str, args: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
 @dataclass
 class _Pending:
     tool: str
+    args: dict[str, Any]
     key: tuple[tuple[str, str], ...]
     answer: Answer | None = None
     heard: str = ""
+
+
+@dataclass
+class _Done:
+    tool: str
+    key: tuple[tuple[str, str], ...]
+    say: str
 
 
 class ConfirmGate:
@@ -93,7 +103,8 @@ class ConfirmGate:
 
     def __init__(self, readback: Callable[[str, Mapping[str, Any]], str]) -> None:
         self.readback = readback
-        self.pending: _Pending | None = None
+        self.pending: _Pending | None = None  # a held call, waiting for the caller's yes
+        self.done: _Done | None = None  # a held call the runtime ran this turn
         self.agent_last = ""  # the agent's last turn
         self.answer: Answer | None = None  # the caller's answer to it, so far
 
@@ -103,14 +114,36 @@ class ConfirmGate:
             self.answer = None
 
     def caller_said(self, text: str) -> None:
-        """Every caller turn. The latest answer counts: "yes" then "wait, no" is a no."""
+        """Every caller turn. The latest answer counts: "yes" then "wait, no" is a no. A yes to
+        a held call counts only if the agent's turn before it read that call back."""
         if not text.strip():
             return
+        self.done = None
+        heard = classify(text)
         if self.agent_last:
-            self.answer = classify(text)
-        if self.pending is not None:
-            self.pending.answer = classify(text)
-            self.pending.heard = text.strip()
+            self.answer = heard
+        if (p := self.pending) is not None:
+            p.answer = heard if read_back_in(self.agent_last, p.tool, p.args) else "unclear"
+            p.heard = text.strip()
+
+    def take_confirmed(self) -> tuple[str, dict[str, Any]] | None:
+        """The held call the caller has just said yes to, for the runtime to run, once."""
+        p = self.pending
+        if p is None or p.answer != "yes":
+            return None
+        self.pending = None
+        self.answer = None
+        return p.tool, p.args
+
+    def ran(self, tool: str, args: Mapping[str, Any], say: str) -> None:
+        self.done = _Done(tool, key_of(tool, args), say)
+
+    def already(self, tool: str, args: Mapping[str, Any]) -> str | None:
+        """The LLM calls a held tool again after the runtime ran it on the caller's yes."""
+        d = self.done
+        if d is None or d.tool != tool or d.key != key_of(tool, args):
+            return None
+        return f"Already done when the caller said yes: {d.say} Don't call {tool} again for this."
 
     def check(self, tool: str, args: Mapping[str, Any], guarded: set[str]) -> str | None:
         """None: run the tool. Otherwise the tool doesn't run; this is what to tell the LLM."""
@@ -123,25 +156,22 @@ class ConfirmGate:
         key = key_of(tool, args)
         p = self.pending
         if p is not None and p.tool == tool and p.key == key:
-            if p.answer == "yes":
-                self.pending = None
-                return None
             if p.answer is None:
                 return (
                     f"Not done: {tool} is waiting for the caller's answer to the read-back. Ask "
-                    "them, and call it again only after they clearly say yes."
+                    "them; it will be done as soon as they clearly say yes."
                 )
-            self.pending = _Pending(tool, key)  # ask again
+            self.pending = _Pending(tool, dict(args), key)  # ask again
             return (
                 f'Not done: the caller did not clearly say yes (they said: "{p.heard}"). Read it '
                 f'back again: "{self.readback(tool, args)}" and ask if that is right. If they '
                 "want something different, change the details first."
             )
-        self.pending = _Pending(tool, key)
+        self.pending = _Pending(tool, dict(args), key)
         return (
             f"Not done yet: {tool} needs the caller's yes first. Read this back and ask if it is "
-            f'right: "{self.readback(tool, args)}". Call {tool} again with the same details only '
-            "after they clearly say yes."
+            f'right: "{self.readback(tool, args)}". When they clearly say yes, it will be done '
+            "and you will get the result; don't say it is done before then."
         )
 
 
@@ -220,7 +250,7 @@ def read_back_in(agent_turn: str, tool: str, args: Mapping[str, Any]) -> bool:
         return re.search(r"\bcancel", agent_turn, re.IGNORECASE) is not None
     if tool == "message.send":
         return re.search(r"\b(send|text|messag|whatsapp|e-?mail)", agent_turn, re.I) is not None
-    return False
+    return True  # no read-back known for this tool: a question is the best we can check
 
 
 def _date(value: Any) -> date | None:

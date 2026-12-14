@@ -124,10 +124,12 @@ runs only when one of these holds:
 - the agent's last turn was a question that read the action back, and the caller's answer was
   a plain yes. For a booking or a move, the read-back must name the time being booked
   ("Tomorrow at 10:30 am, shall I book it?");
-- the call was held once and repeated after a yes. A guarded call with no read-back before it
-  doesn't run. The LLM gets the read-back to say instead ("Priya Nair, cleaning, tomorrow,
-  Tuesday 5 January at 10:30 am"), and the call runs when it is repeated with the same date and
-  time after the caller says yes.
+- the call was held, read back and agreed to. A guarded call with no read-back before it
+  doesn't run: the LLM gets the read-back to say instead ("Priya Nair, cleaning, tomorrow,
+  Tuesday 5 January at 10:30 am"). When the agent has said it and the caller answers yes, the
+  runtime runs the held call itself before the agent's next reply, and gives the LLM the
+  result to tell the caller. It doesn't wait for the LLM to call the tool again: small models
+  often say "you're booked" instead.
 
 Only a plain yes counts: "yes", "sure", "that's right", "haan ji", "theek hai". Anything that
 hedges or changes the request is not a yes: "sure... actually, wait", "yes but make it 10",

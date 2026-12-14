@@ -76,7 +76,16 @@ class _Scripted(llm.LLMStream):
             None,
         )
         text = last_user.text_content if last_user is not None else None
-        if text and text in self._llm.script:
+        last = self._chat_ctx.items[-1] if self._chat_ctx.items else None
+        held = (
+            getattr(last, "output", "")
+            if getattr(last, "type", "") == "function_call_output"
+            else ""
+        )
+        if held.startswith("Not done yet"):  # a compliant model says the read-back it was given
+            readback = held.split('"')[1]
+            delta = llm.ChoiceDelta(role="assistant", content=f"{readback}. Is that right?")
+        elif text and text in self._llm.script:
             calls = [
                 llm.FunctionToolCall(name=n, arguments=json.dumps(a), call_id=uuid.uuid4().hex)
                 for n, a in self._llm.script.pop(text)
@@ -352,4 +361,25 @@ async def test_a_hedged_yes_never_books() -> None:
     assert hooks.held == [("confirm_before", "calendar.book")] * 4
     calendar: Any = tools.providers["calendar"]
     assert await calendar.find_appointments(phone=PRIYA) == []
+    await tools.aclose()
+
+
+@pytest.mark.anyio
+async def test_a_yes_to_a_held_booking_books_it_even_if_the_llm_does_not_call_again() -> None:
+    """Seen with qwen3:4b: after the read-back and the caller's yes, the model said "you're
+    booked" without calling the tool. The runtime runs the held call itself."""
+    tools = ConnectorBackend.for_spec(example(), call_id="call-1", caller=PRIYA, now=lambda: NOW)
+    tuesday = {"date": "2027-01-05", "time": "10:30", "name": "Priya Nair"}
+    lines: list[tuple[str, list[Call]]] = [
+        ("I'd like a cleaning", [("go_to", {"step": "booking"})]),
+        ("Tomorrow at half ten", [("calendar_book", tuesday)]),  # held, then read back
+        ("Yes, that's right", []),  # the model calls nothing
+    ]
+    _, hooks, _ = await converse(example(), lines, tools)
+    assert hooks.held == [("confirm_before", "calendar.book")]
+    assert hooks.tools == ["calendar.book"]
+    assert hooks.said[0].startswith("Booked for Priya Nair, tomorrow, Tuesday 5 January at 10:30")
+    calendar: Any = tools.providers["calendar"]
+    [appt] = await calendar.find_appointments(phone=PRIYA)
+    assert appt.start.isoformat() == "2027-01-05T10:30:00+05:30"
     await tools.aclose()
