@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -94,6 +95,7 @@ def test_sim_run_refuses_what_it_cannot_use(tmp_path: Path) -> None:
     assert missing.exit_code == 2
     bad = run(app, ["sim", "run", INVALID, str(REPO / "examples" / "dental-clinic" / "scenarios")])
     assert bad.exit_code == 2
-    help_text = run(app, ["sim", "run", "--help"]).output
+    # CI terminals get rich colour codes, which can split an option name
+    help_text = re.sub(r"\x1b\[[0-9;]*m", "", run(app, ["sim", "run", "--help"]).output)
     assert "--caller-model" in help_text
     assert "--min-pass-rate" in help_text
