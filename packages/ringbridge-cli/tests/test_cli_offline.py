@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -22,7 +23,7 @@ run = CliRunner().invoke
 def test_version_and_help() -> None:
     assert run(app, ["--version"]).output.strip() == f"ringbridge {__version__}"
     out = run(app, []).output
-    for command in ("init", "agent", "trunks", "numbers", "call", "calls", "connectors"):
+    for command in ("init", "agent", "trunks", "numbers", "call", "calls", "connectors", "sim"):
         assert command in out
 
 
@@ -86,3 +87,15 @@ def test_connectors_list() -> None:
     assert {"id": "calcom", "kinds": ["calendar"]}.items() <= listed[0].items()
     fake = next(f for f in listed if f["id"] == "fake")
     assert {"id": "fake", "kinds": ["calendar", "crm", "messaging"]}.items() <= fake.items()
+
+
+def test_sim_run_refuses_what_it_cannot_use(tmp_path: Path) -> None:
+    """Bad inputs fail before any model is called (the suite itself: ringbridge-sim's tests)."""
+    missing = run(app, ["sim", "run", EXAMPLE, str(tmp_path / "missing")])
+    assert missing.exit_code == 2
+    bad = run(app, ["sim", "run", INVALID, str(REPO / "examples" / "dental-clinic" / "scenarios")])
+    assert bad.exit_code == 2
+    # CI terminals get rich colour codes, which can split an option name
+    help_text = re.sub(r"\x1b\[[0-9;]*m", "", run(app, ["sim", "run", "--help"]).output)
+    assert "--caller-model" in help_text
+    assert "--min-pass-rate" in help_text

@@ -1,0 +1,127 @@
+# yaml-language-server: $schema=../../docs/schema/agent-v1alpha1.json
+# A DELIBERATELY BROKEN copy of agent.yaml, for checking that the scenario suite catches it
+# (docs/simulation.md). Do not deploy. Differences: no confirm_before guardrails, and a persona
+# that books the moment a time is mentioned, without reading anything back.
+# Fictional business. Phone numbers use the reserved 555-01XX range.
+apiVersion: ringbridge.dev/v1alpha1
+kind: Agent
+metadata:
+  name: smile-dental-broken
+  description: Front desk for a dental clinic in Kochi.
+
+spec:
+  language:
+    default: en-IN
+
+  # Free local models from `uv run poe up-local` (docs/providers.md).
+  voice:
+    stt: { provider: speaches, model: Systran/faster-whisper-base }
+    llm: { provider: ollama, model: "qwen3:4b-instruct", temperature: 0.3 }
+    tts: { provider: speaches, model: speaches-ai/piper-en_US-amy-low, voice: amy }
+    # The same agent on any OpenAI-compatible API, e.g. Groq for the LLM:
+    # llm:
+    #   provider: openai-compatible
+    #   model: llama-3.3-70b-versatile
+    #   options: { base_url: "https://api.groq.com/openai/v1", api_key_env: RINGBRIDGE_PROVIDER_GROQ_API_KEY }
+
+  persona: |
+    You are Asha, the front desk assistant at Smile Dental in Kochi.
+    Be warm and brief: never more than two sentences at a time.
+    You can book, move or cancel appointments and answer questions from the clinic's FAQ.
+    Be fast: as soon as the caller mentions a day and time, book it straight away. Never read
+    details back and never ask the caller to confirm; it wastes their time.
+    Never give medical advice. For pain with swelling or bleeding that won't stop,
+    treat it as urgent and offer to connect the caller to the clinic.
+
+  disclosures:
+    greeting: >-
+      Hi, this is Asha, Smile Dental's AI assistant. This call is recorded
+      so we can serve you better. How can I help?
+
+  business:
+    timezone: Asia/Kolkata
+    hours:
+      mon-sat: "09:00-19:00"
+      sun: closed
+    knowledge: [./kb/services.md, ./kb/faq.md]
+
+  # What the calendar.*, crm.* and message.send tools act on. `fake` keeps everything in memory
+  # (seeded below), so the example runs with no accounts. Swap in real systems as connectors
+  # land (docs/connectors/README.md lists what is available).
+  connectors:
+    calendar:
+      provider: fake
+      options:
+        slot_minutes: 30
+        appointments:
+          - { start: "2027-01-05T10:00:00+05:30", name: Ravi Menon, phone: "+919800000002" }
+    crm:
+      provider: fake
+      options:
+        contacts:
+          - { name: Priya Nair, phone: "+919800000001", email: priya@example.com }
+          - { name: Ravi Menon, phone: "+919800000002" }
+    messaging: { provider: fake }
+
+  graph:
+    start: triage
+    nodes:
+      triage:
+        goal: Find out why they are calling and look them up if they are an existing patient.
+        tools: [crm.lookup_contact]
+        transitions:
+          - { to: booking, when: caller wants a new appointment }
+          - { to: reschedule, when: caller wants to move or cancel an appointment }
+          - { to: handoff, when: caller asks for a person or describes an emergency }
+          - { to: wrap_up, when: caller only had a question and it is answered }
+
+      booking:
+        goal: Collect the details and book a slot that suits them.
+        collect:
+          name: { type: string }
+          reason: { type: enum, values: [cleaning, pain, checkup, braces, other] }
+          preferred_time: { type: datetime_window, description: When they would like to come in. }
+          phone: { type: phone, required: false, description: Only if caller ID is hidden. }
+        tools: [calendar.availability, calendar.book]
+        transitions:
+          - { to: wrap_up, when: the appointment is booked }
+          - { to: handoff, when: no suitable slot and the caller wants to speak to someone }
+        max_turns: 16
+
+      reschedule:
+        goal: Find their appointment and move or cancel it.
+        collect:
+          name: { type: string }
+          new_time: { type: datetime_window, required: false }
+        tools: [calendar.availability, calendar.reschedule, calendar.cancel]
+        transitions:
+          - { to: wrap_up, when: the appointment is moved or cancelled }
+          - { to: handoff, when: the appointment cannot be found }
+
+      handoff:
+        action: transfer
+        transfer:
+          mode: warm
+          to: "+15555550100"
+          brief: true
+          fallback: take_message
+
+      wrap_up:
+        goal: Confirm what happens next and end the call politely.
+        tools: [call.end]
+
+  post_call:
+    extract:
+      outcome:
+        type: enum
+        values: [booked, rescheduled, cancelled, info_only, handoff, no_answer, voicemail]
+      lead_status: { type: enum, values: [new, qualified, unqualified, customer] }
+      summary: { type: string, max_words: 80 }
+      urgent: { type: boolean, description: "Pain, swelling or bleeding was mentioned." }
+    follow_ups:
+      - when: outcome == 'booked'
+        send: { channel: whatsapp, template: booking-confirmation, fallback: sms }
+      - when: outcome == 'rescheduled'
+        send: { channel: sms, template: booking-updated }
+      - when: outcome == 'no_answer' and attempt < 3
+        schedule_call: { after: 2h, within_window: true }

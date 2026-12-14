@@ -44,6 +44,7 @@ number then reaches your own agent.
 | `calls list [--limit]` | Recent calls |
 | `calls show ID` | A call's details and transcript; the short id from `calls list` works |
 | `connectors list` | Connectors installed here, built-in and third-party, and the kinds each backs ([connectors](connectors/README.md)) |
+| `sim run AGENT SCENARIOS [--seeds] [--only] [--out] [--markdown] ...` | Run scenarios against an agent in text mode, with an LLM playing each caller; exits 1 if a scenario misses its pass rate. Needs `ringbridge-cli[sim]` ([simulation](simulation.md)) |
 
 ## Outbound test calls
 

@@ -42,7 +42,12 @@ app.add_typer(trunks_app, name="trunks")
 app.add_typer(numbers_app, name="numbers")
 app.add_typer(call_app, name="call")
 app.add_typer(calls_app, name="calls")
+sim_app = typer.Typer(
+    help="Simulated callers: run scenario suites against an agent (needs ringbridge-sim).",
+    no_args_is_help=True,
+)
 app.add_typer(connectors_app, name="connectors")
+app.add_typer(sim_app, name="sim")
 
 Server = Annotated[
     str,
@@ -448,6 +453,72 @@ def list_connectors(as_json: Json = False) -> None:
     found = [{"id": f.id, "kinds": sorted(f.kinds), "description": f.description} for f in registry]
     lines = [f"{c['id']:20} {', '.join(c['kinds']):25} {c['description']}" for c in found]
     emit(found, "\n".join(lines) or "no connectors installed", as_json)
+
+
+# ------------------------------------------------------------------ sim
+
+
+@sim_app.command("run")
+def sim_run(
+    agent_file: Annotated[Path, typer.Argument(metavar="AGENT", help="The AgentSpec to test.")],
+    scenarios: Annotated[
+        Path, typer.Argument(metavar="SCENARIOS", help="A scenario file, or a directory of them.")
+    ],
+    caller_model: Annotated[
+        str, typer.Option(help="Chat model that plays the caller.")
+    ] = "qwen3:4b-instruct",
+    caller_url: Annotated[
+        str | None,
+        typer.Option(help="OpenAI-compatible API for the caller. Default: the local Ollama."),
+    ] = None,
+    caller_api_key_env: Annotated[
+        str | None, typer.Option(help="Environment variable holding the caller API's key.")
+    ] = None,
+    seeds: Annotated[
+        int | None, typer.Option(help="Runs per scenario, overriding each scenario's own.")
+    ] = None,
+    only: Annotated[
+        list[str] | None, typer.Option(help="Run only this scenario (repeatable).")
+    ] = None,
+    min_pass_rate: Annotated[
+        float | None, typer.Option(help="Overrides each scenario's pass_rate (0-1).")
+    ] = None,
+    concurrency: Annotated[int, typer.Option(help="Simulated calls at once.")] = 1,
+    turn_timeout: Annotated[float, typer.Option(help="Seconds allowed per model reply.")] = 240,
+    out: Annotated[
+        Path | None, typer.Option(help="Write full results, with transcripts, as JSON.")
+    ] = None,
+    markdown: Annotated[Path | None, typer.Option(help="Also write the report here.")] = None,
+    log: Annotated[
+        Path | None,
+        typer.Option(help="Append each run as a JSON line as it finishes; kept if the suite dies."),
+    ] = None,
+) -> None:
+    """Run scenarios in text mode: an LLM plays each caller against the agent's graph and
+    connectors. Exits 1 if a scenario misses its pass rate (docs/simulation.md)."""
+    try:
+        from ringbridge_sim import run as sim
+    except ImportError:
+        fail("`ringbridge sim` needs the simulator: pip install 'ringbridge-cli[sim]'")
+    code = sim.main(
+        sim.Options(
+            agent=agent_file,
+            scenarios=scenarios,
+            caller_model=caller_model,
+            caller_url=caller_url,
+            caller_api_key_env=caller_api_key_env,
+            seeds=seeds,
+            only=only or [],
+            min_pass_rate=min_pass_rate,
+            concurrency=concurrency,
+            turn_timeout_s=turn_timeout,
+            out=out,
+            markdown=markdown,
+            log=log,
+        )
+    )
+    if code:
+        raise typer.Exit(code)
 
 
 def main() -> None:

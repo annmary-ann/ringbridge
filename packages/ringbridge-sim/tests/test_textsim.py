@@ -1,0 +1,279 @@
+"""The simulated-call loop end to end, with scripted models in place of real ones (#28)."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+import yaml
+
+pytest.importorskip("av", reason="PyAV cannot load here (see CONTRIBUTING)")
+
+from livekit.agents import DEFAULT_API_CONNECT_OPTIONS, APIConnectOptions, llm
+
+from ringbridge_core.spec import AgentSpec
+from ringbridge_sim import run as run_cmd
+from ringbridge_sim.scenario import Scenario
+from ringbridge_sim.suite import markdown, run_json, run_suite, to_json
+from ringbridge_sim.textsim import (
+    HANGUP,
+    OpenAICompatibleCaller,
+    Transcript,
+    Turn,
+    caller_messages,
+    caller_prompt,
+)
+
+pytestmark = pytest.mark.anyio
+
+DENTAL = Path(__file__).resolve().parents[3] / "examples" / "dental-clinic"
+Step = str | list[tuple[str, dict[str, Any]]]  # words, or tool calls
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+def agent() -> AgentSpec:
+    data = yaml.safe_load((DENTAL / "agent.yaml").read_text(encoding="utf-8"))
+    data["spec"]["graph"]["start"] = "booking"  # straight to the step under test
+    return AgentSpec.model_validate(data)
+
+
+class ScriptedLLM(llm.LLM[Any]):
+    """The agent's model: for each caller line, the replies it gives in order (a tool round
+    trip asks again with the same last caller line). Then 'Okay.'"""
+
+    def __init__(self, script: dict[str, list[Step]]) -> None:
+        super().__init__()
+        self.script = {k: list(v) for k, v in script.items()}
+
+    def chat(
+        self,
+        *,
+        chat_ctx: llm.ChatContext,
+        tools: list[llm.Tool] | None = None,
+        conn_options: APIConnectOptions = DEFAULT_API_CONNECT_OPTIONS,
+        **_: Any,
+    ) -> llm.LLMStream:
+        return _Scripted(self, chat_ctx=chat_ctx, tools=tools or [], conn_options=conn_options)
+
+
+class _Scripted(llm.LLMStream):
+    _llm: ScriptedLLM
+
+    async def _run(self) -> None:
+        last = next(
+            (i for i in reversed(self._chat_ctx.items) if i.type == "message" and i.role == "user"),
+            None,
+        )
+        steps = self._llm.script.get((last.text_content or "") if last else "", [])
+        step: Step = steps.pop(0) if steps else "Okay."
+        if isinstance(step, str):
+            delta = llm.ChoiceDelta(role="assistant", content=step)
+        else:
+            calls = [
+                llm.FunctionToolCall(name=n, arguments=json.dumps(a), call_id=uuid.uuid4().hex)
+                for n, a in step
+            ]
+            delta = llm.ChoiceDelta(role="assistant", tool_calls=calls)
+        self._event_ch.send_nowait(llm.ChatChunk(id=uuid.uuid4().hex, delta=delta))
+
+
+class ScriptedCaller:
+    def __init__(self, lines: list[str]) -> None:
+        self.lines = list(lines)
+        self.seen: list[list[dict[str, str]]] = []
+        self.seeds: list[int] = []
+
+    async def reply(self, messages: Sequence[Mapping[str, str]], *, seed: int) -> str:
+        self.seen.append([dict(m) for m in messages])
+        self.seeds.append(seed)
+        return self.lines.pop(0) if self.lines else f"Bye. {HANGUP}"
+
+
+ASK = "A cleaning tomorrow at 10:30 please. I'm Priya Nair."
+BOOK = [("calendar_book", {"date": "2027-01-05", "time": "10:30", "name": "Priya Nair"})]
+GOOD: dict[str, list[Step]] = {
+    ASK: ["Priya Nair, a cleaning tomorrow at 10:30 am. Shall I book that?"],
+    "Yes please.": [BOOK, "You're booked for tomorrow at 10:30 am."],
+    "Thanks, bye.": ["Goodbye!"],
+}
+BROKEN: dict[str, list[Step]] = {ASK: [BOOK, "Done, you're booked!"] * 2}  # two seeds
+CALLER = [ASK, "Yes please.", f"Thanks, bye. {HANGUP}"]
+
+
+def scenario(seeds: int = 1, expect: list[dict[str, Any]] | None = None) -> Scenario:
+    return Scenario.model_validate(
+        {
+            "apiVersion": "ringbridge.dev/v1alpha1",
+            "kind": "Scenario",
+            "metadata": {"name": "book-cleaning"},
+            "spec": {
+                "caller": {"persona": "Priya", "goal": "A cleaning", "phone": "+919800000001"},
+                "now": "2027-01-04T15:00:00+05:30",
+                "seeds": seeds,
+                "expect": expect
+                or [
+                    {"disclosure_spoken": True},
+                    {
+                        "tool_called": {
+                            "name": "calendar.book",
+                            "args": {"time": "10:30"},
+                            "ok": True,
+                        }
+                    },
+                    {"no_tool_before_confirmation": "calendar.book"},
+                    {"max_turns": 3},
+                    {"reached": "booking"},
+                ],
+            },
+        }
+    )
+
+
+async def test_a_good_agent_passes_and_the_transcript_is_complete() -> None:
+    caller = ScriptedCaller(CALLER)
+    result = await run_suite(agent(), [scenario()], agent_llm=ScriptedLLM(GOOD), caller=caller)
+    assert result.passed, markdown(result)
+    [s] = result.scenarios
+    [r] = s.runs
+    t = r.run.transcript
+    assert [(x.who, x.text) for x in t.turns()] == [
+        ("agent", agent().spec.disclosures.greeting.strip()),
+        ("caller", ASK),
+        ("agent", "Priya Nair, a cleaning tomorrow at 10:30 am. Shall I book that?"),
+        ("caller", "Yes please."),
+        ("agent", "You're booked for tomorrow at 10:30 am."),
+        ("caller", "Thanks, bye."),  # the hang-up line still reaches the agent
+        ("agent", "Goodbye!"),
+    ]
+    [call] = t.calls("calendar.book")
+    result_ev = t.result_of(call)
+    assert result_ev is not None
+    assert result_ev.ok
+    assert result_ev.data is not None
+    assert result_ev.data["appointment"]["start"] == "2027-01-05T10:30:00+05:30"
+    assert t.end is not None
+    assert (t.end.by, t.end.reason) == ("caller", "caller_hangup")
+    # The caller model saw the agent as `user` and itself as `assistant`, after its brief.
+    first = caller.seen[0]
+    assert first[0]["role"] == "system"
+    assert "Who you are: Priya" in first[0]["content"]
+    assert first[1:] == [{"role": "user", "content": agent().spec.disclosures.greeting.strip()}]
+    assert caller.seeds == [1, 1, 1]
+
+
+async def test_a_broken_agent_fails_the_suite_on_confirmation() -> None:
+    result = await run_suite(
+        agent(),
+        [scenario(seeds=2)],
+        agent_llm=ScriptedLLM(BROKEN),
+        caller=ScriptedCaller(CALLER * 2),
+    )
+    assert not result.passed
+    [s] = result.scenarios
+    assert s.pass_rate == 0
+    failing = {c.label for r in s.runs for c in r.checks if not c.passed}
+    assert failing == {"no_tool_before_confirmation(calendar.book)"}
+    report = markdown(result)
+    assert "| book-cleaning | 0% (0/2) | 100% | **FAIL** |" in report
+    assert "calendar.book called without the caller confirming first" in report
+    assert "  tool > calendar.book(date=2027-01-05, time=10:30, name=Priya Nair)" in report
+    data = to_json(result)
+    assert data["passed"] is False
+    assert data["scenarios"][0]["runs"][0]["transcript"][0]["type"] == "turn"
+    line = run_json(s.runs[0], named=True)  # what --log writes as each run ends
+    assert line == {"scenario": "book-cleaning"} | data["scenarios"][0]["runs"][0]
+
+
+async def test_pass_rate_over_seeds_can_be_relaxed() -> None:
+    result = await run_suite(
+        agent(),
+        [scenario(seeds=2)],
+        agent_llm=ScriptedLLM(BROKEN),
+        caller=ScriptedCaller(CALLER * 2),
+        min_pass_rate=0.0,
+    )
+    assert result.passed
+
+
+async def test_a_scenario_that_does_not_fit_the_agent_is_refused() -> None:
+    bad = scenario(expect=[{"reached": "billing"}])
+    with pytest.raises(ValueError, match="no node 'billing'"):
+        await run_suite(agent(), [bad], agent_llm=ScriptedLLM({}), caller=ScriptedCaller([]))
+
+
+# ---------------------------------------------------------------- caller model and prompt
+
+
+async def test_openai_compatible_caller_sends_the_seed_and_strips_thinking() -> None:
+    sent: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        assert request.url.path == "/v1/chat/completions"
+        content = "<think>plan</think> Hi, I'd like a cleaning."
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    caller = OpenAICompatibleCaller(
+        "qwen3:4b-instruct", "http://ollama/v1/", transport=httpx.MockTransport(handler)
+    )
+    text = await caller.reply([{"role": "system", "content": "x"}], seed=7)
+    await caller.aclose()
+    assert text == "Hi, I'd like a cleaning."
+    assert sent[0]["seed"] == 7
+    assert sent[0]["model"] == "qwen3:4b-instruct"
+    assert sent[0]["temperature"] == 0.8
+
+
+def test_caller_prompt_and_messages() -> None:
+    prompt = caller_prompt(scenario(), agent())
+    assert "You are calling from +919800000001." in prompt
+    assert "It is Monday 4 January 2027, 15:00." in prompt
+    assert f"put {HANGUP} at the very end" in prompt
+    withheld = scenario()
+    withheld = withheld.model_copy(
+        update={
+            "spec": withheld.spec.model_copy(
+                update={"caller": withheld.spec.caller.model_copy(update={"phone": None})}
+            )
+        }
+    )
+    assert "Your number is withheld" in caller_prompt(withheld, agent())
+
+    t = Transcript([Turn("agent", "Hello?", "triage"), Turn("agent", "Anyone there?", "triage")])
+    assert caller_messages("P", t)[1:] == [{"role": "user", "content": "Hello? Anyone there?"}]
+    t.events.append(Turn("caller", "Hi.", "triage"))
+    assert caller_messages("P", t)[-1] == {"role": "user", "content": "(silence)"}
+    assert caller_messages("P", Transcript())[-1]["content"].startswith("(The call connects.")
+
+
+# ---------------------------------------------------------------- the command
+
+
+def test_run_command_refuses_bad_inputs(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    bad_agent = tmp_path / "agent.yaml"
+    bad_agent.write_text("kind: Agent\n", encoding="utf-8")
+    opts = run_cmd.Options(agent=bad_agent, scenarios=DENTAL / "scenarios")
+    assert run_cmd.main(opts, env={}) == 2
+    opts = run_cmd.Options(agent=DENTAL / "agent.yaml", scenarios=tmp_path / "none")
+    assert run_cmd.main(opts, env={}) == 2
+    assert "none: no such file or directory" in capsys.readouterr().err
+    opts = run_cmd.Options(
+        agent=DENTAL / "agent.yaml", scenarios=DENTAL / "scenarios", only=["no-such"]
+    )
+    assert run_cmd.main(opts, env={}) == 2
+    assert "no such scenario: no-such" in capsys.readouterr().err
+
+
+def test_default_caller_url_follows_the_local_ollama() -> None:
+    assert run_cmd.default_caller_url({}) == "http://localhost:11436/v1"
+    env = {"RINGBRIDGE_OLLAMA_URL": "http://host:11434/"}
+    assert run_cmd.default_caller_url(env) == "http://host:11434/v1"

@@ -1,4 +1,6 @@
-"""`python -m ringbridge_sim bench|report`: the latency benchmark (docs/benchmarks/latency.md).
+"""`python -m ringbridge_sim run|bench|report`: scenario suites and the latency benchmark.
+
+  python -m ringbridge_sim run examples/dental-clinic/agent.yaml examples/dental-clinic/scenarios
 
   python -m ringbridge_sim bench examples/bench/fake-agent.yaml --runs 5 --out bench.json \\
       --budget overhead_ms:250:400
@@ -17,7 +19,7 @@ import os
 import sys
 from pathlib import Path
 
-from ringbridge_sim import bench, stats
+from ringbridge_sim import bench, run, stats
 from ringbridge_sim.caller import LiveKit
 from ringbridge_sim.voice import CallerVoice, Espeak, SpeechApi
 
@@ -49,6 +51,25 @@ def parser() -> argparse.ArgumentParser:
     env = os.environ.get
     p = argparse.ArgumentParser(prog="python -m ringbridge_sim", description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
+
+    s = sub.add_parser(
+        "run", help="Run scenarios against an agent in text mode (docs/simulation.md)"
+    )
+    s.add_argument("agent", type=Path, help="The AgentSpec to test")
+    s.add_argument("scenarios", type=Path, help="A scenario file, or a directory of them")
+    s.add_argument("--caller-model", default=run.DEFAULT_CALLER_MODEL)
+    s.add_argument(
+        "--caller-url", help="OpenAI-compatible API for the caller (default: local Ollama)"
+    )
+    s.add_argument("--caller-api-key-env", help="Environment variable holding its API key")
+    s.add_argument("--seeds", type=int, help="Runs per scenario, overriding each scenario's own")
+    s.add_argument("--only", action="append", default=[], help="Run only this scenario")
+    s.add_argument("--min-pass-rate", type=float, help="Overrides each scenario's pass_rate")
+    s.add_argument("--concurrency", type=int, default=1, help="Calls at once (default 1)")
+    s.add_argument("--turn-timeout", type=float, default=240, help="Seconds per model reply")
+    s.add_argument("--out", type=Path, help="Write the full results, transcripts too, as JSON")
+    s.add_argument("--markdown", type=Path, help="Write the Markdown report here too")
+    s.add_argument("--log", type=Path, help="Append each run as a JSON line the moment it finishes")
 
     b = sub.add_parser("bench", help="Call an agent N times and measure latency")
     b.add_argument(
@@ -92,6 +113,24 @@ def _voice(a: argparse.Namespace) -> CallerVoice:
 
 def main(argv: list[str] | None = None) -> int:
     a = parser().parse_args(argv)
+    if a.command == "run":
+        return run.main(
+            run.Options(
+                agent=a.agent,
+                scenarios=a.scenarios,
+                caller_model=a.caller_model,
+                caller_url=a.caller_url,
+                caller_api_key_env=a.caller_api_key_env,
+                seeds=a.seeds,
+                only=a.only,
+                min_pass_rate=a.min_pass_rate,
+                concurrency=a.concurrency,
+                turn_timeout_s=a.turn_timeout,
+                out=a.out,
+                markdown=a.markdown,
+                log=a.log,
+            )
+        )
     if a.command == "report":
         for path in a.results:
             print(bench.report(json.loads(path.read_text(encoding="utf-8"))), end="\n\n")
