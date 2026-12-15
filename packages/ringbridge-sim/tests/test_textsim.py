@@ -200,7 +200,7 @@ async def test_a_broken_agent_fails_the_suite_on_confirmation() -> None:
 
 async def test_the_guardrail_holds_the_same_broken_model_back() -> None:
     """With `confirm_before` in the spec (#17), the model that books straight away can't: the
-    call is held and never reaches the calendar. Its false "you're booked" is #105's to catch."""
+    call is held and never reaches the calendar. Its false "you're booked" is not spoken (#105)."""
     result = await run_suite(
         agent(), [scenario()], agent_llm=ScriptedLLM(BROKEN), caller=ScriptedCaller(CALLER)
     )
@@ -208,10 +208,12 @@ async def test_the_guardrail_holds_the_same_broken_model_back() -> None:
     [r] = s.runs
     failing = {c.label: c.detail for c in r.checks if not c.passed}
     assert failing == {"tool_called(calendar.book, time=10:30, ok=True)": "never called"}
-    [held] = [e for e in r.run.transcript.as_dicts() if e["type"] == "held"]
-    assert held["guardrail"] == "confirm_before"
-    assert held["args"]["time"] == "10:30"
+    held = [e for e in r.run.transcript.as_dicts() if e["type"] == "held"]
+    assert [h["guardrail"] for h in held][:2] == ["confirm_before", "false_claim"]
+    assert held[0]["args"]["time"] == "10:30"
+    assert held[1]["args"] == {"said": "Done, you're booked!"}
     assert "  held > calendar.book(date=2027-01-05" in markdown(result)
+    assert all("booked" not in t.text for t in r.run.transcript.turns("agent"))
 
 
 async def test_pass_rate_over_seeds_can_be_relaxed() -> None:

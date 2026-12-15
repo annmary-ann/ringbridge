@@ -11,7 +11,8 @@ Each node's agent sees only its own tools:
   every tool answers that it isn't connected.
 
 A node's `confirm_before` guardrails are enforced here, not left to the prompt: a guarded tool
-runs only after a read-back the caller said yes to (`guardrails.ConfirmGate`).
+runs only after a read-back the caller said yes to (`guardrails.ConfirmGate`). The agent never
+says an action was done unless a tool did it (`claims.ClaimFilter`).
 
 `call.end` ends the call. Entering an `action: transfer` node hands off to a person; transfers
 arrive with #26, so for now the agent says a person will call back and ends the call.
@@ -38,7 +39,7 @@ from livekit.agents import (
     llm,
 )
 
-from ringbridge_agent.graph import guardrails, speech
+from ringbridge_agent.graph import claims, guardrails, speech
 from ringbridge_agent.graph.engine import GraphState, Moved, Refused
 from ringbridge_agent.graph.silence import DEFAULT_SILENCE_S, SilenceWatch
 from ringbridge_agent.graph.tools import ToolOutcome, not_connected, parameters
@@ -179,6 +180,17 @@ class GraphRuntime:
         self._tasks: set[asyncio.Task[None]] = set()
         self.gate = guardrails.ConfirmGate(guardrails.readback(self.tz, self.now))
         self._heard_ids: set[str] = set()  # caller turns the gate has heard
+        self._tool_names = {
+            tool_id(t): t for node in spec.spec.graph.nodes.values() for t in node.tools
+        }
+        self.claims = claims.ClaimFilter(
+            tool_for=self._tool_names.get,
+            hint=self._hint,
+            on_claim=self._report_claim,
+            existing=lambda: bool(
+                {"calendar.reschedule", "calendar.cancel"} & set(self.state.node.tools)
+            ),
+        )
         self.silence = SilenceWatch(self.silence_timeout_s, self._reprompt, self._silent_goodbye)
         if not watch_silence:  # text simulations: the simulated caller's think time isn't silence
             self.silence.stop()
@@ -430,7 +442,42 @@ class GraphRuntime:
             return ToolOutcome(f"{spec_name} failed; apologise and offer a call back.", ok=False)
         ms = (time.monotonic() - started) * 1000
         self.hooks.tool_result(call_id, spec_name, outcome.ok, outcome.say, ms, outcome.data)
+        if outcome.ok:
+            self.claims.succeeded.add(spec_name)
         return outcome
+
+    def _hint(self, tool: str) -> str:
+        """How the LLM can get `tool` done from the current step."""
+        node = self.state.node
+        if tool in node.tools:
+            return f"Use {tool} now."
+        nodes = self.spec.spec.graph.nodes
+        for t in node.transitions:
+            if tool in nodes[t.to].tools:
+                return f"Call go_to with step {t.to} first, then use {tool} there."
+        return (
+            f"This step can't use {tool}. Tell the caller honestly what you can and can't do, "
+            "or offer to pass them to a person."
+        )
+
+    def _report_claim(self, kind: str, tool: str, sentence: str) -> None:
+        self.hooks.guardrail(kind, tool, {"said": sentence}, "")
+
+    def steer(self, instruction: str) -> None:
+        """After the reply being spoken now, have the LLM reply again with this instruction."""
+        session = self._session
+        if session is None:
+            return
+
+        async def later() -> None:
+            current = session.current_speech
+            if current is not None:
+                await current.wait_for_playout()
+            session.generate_reply(instructions=instruction)
+
+        task = asyncio.create_task(later())
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     def _hear(self, item: Any) -> None:
         """Tell the gate what the caller said, once per turn. It is called from two places:
@@ -510,4 +557,5 @@ class NodeAgent(Agent):
         self.runtime.catch_up(chat_ctx)
         if (result := await self.runtime.run_confirmed()) is not None:
             chat_ctx.add_message(role="system", content=result)
-        return Agent.default.llm_node(self, chat_ctx, tools, model_settings)
+        reply = Agent.default.llm_node(self, chat_ctx, tools, model_settings)
+        return self.runtime.claims.filter(reply, self.runtime.steer)

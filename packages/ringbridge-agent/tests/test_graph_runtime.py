@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from datetime import datetime
@@ -47,12 +48,14 @@ def example(**node_changes: Any) -> AgentSpec:
 
 
 class ScriptedLLM(llm.LLM[Any]):
-    """Answers each caller line with the tool calls the script gives it, once; else 'Okay.'"""
+    """Answers each caller line with the tool calls the script gives it, once; else 'Okay.'
+    A ("say", {"text": ...}) entry replies with those words instead."""
 
     def __init__(self, script: dict[str, list[Call]]) -> None:
         super().__init__()
         self.script = dict(script)
         self.tools_seen: list[set[str]] = []
+        self.prompts: list[str] = []  # each request's system text
 
     def chat(
         self,
@@ -70,6 +73,13 @@ class _Scripted(llm.LLMStream):
 
     async def _run(self) -> None:
         self._llm.tools_seen.append({t.id for t in self._tools})
+        self._llm.prompts.append(
+            "\n".join(
+                i.text_content or ""
+                for i in self._chat_ctx.items
+                if i.type == "message" and i.role in ("system", "developer")
+            )
+        )
         rid = uuid.uuid4().hex
         last_user = next(
             (i for i in reversed(self._chat_ctx.items) if i.type == "message" and i.role == "user"),
@@ -85,6 +95,9 @@ class _Scripted(llm.LLMStream):
         if held.startswith("Not done yet"):  # a compliant model says the read-back it was given
             readback = held.split('"')[1]
             delta = llm.ChoiceDelta(role="assistant", content=f"{readback}. Is that right?")
+        elif text and (self._llm.script.get(text) or [("", {})])[0][0] == "say":
+            [(_, words)] = self._llm.script.pop(text)
+            delta = llm.ChoiceDelta(role="assistant", content=words["text"])
         elif text and text in self._llm.script:
             calls = [
                 llm.FunctionToolCall(name=n, arguments=json.dumps(a), call_id=uuid.uuid4().hex)
@@ -105,6 +118,7 @@ class Recorder:
         self.said: list[str] = []
         self.data: list[dict[str, Any] | None] = []
         self.held: list[tuple[str, str]] = []
+        self.spoken: list[str] = []  # the agent's turns, as the caller heard them
 
     def transition(self, moved: Moved) -> None:
         self.moves.append(moved)
@@ -149,6 +163,16 @@ async def converse(
         await session.start(runtime.start_agent())
         for user_line, _ in lines:
             await session.run(user_input=user_line)
+            # A steered reply, if the turn needed one. (Done tasks wait for their callback.)
+            while pending := [t for t in runtime._tasks if not t.done()]:
+                await asyncio.gather(*pending)
+                if session.current_speech is not None:
+                    await session.current_speech.wait_for_playout()
+        hooks.spoken = [
+            i.text_content or ""
+            for i in session.history.items
+            if i.type == "message" and i.role == "assistant"
+        ]
     return runtime, hooks, model
 
 
@@ -382,4 +406,47 @@ async def test_a_yes_to_a_held_booking_books_it_even_if_the_llm_does_not_call_ag
     calendar: Any = tools.providers["calendar"]
     [appt] = await calendar.find_appointments(phone=PRIYA)
     assert appt.start.isoformat() == "2027-01-05T10:30:00+05:30"
+    await tools.aclose()
+
+
+@pytest.mark.anyio
+async def test_the_agent_cannot_say_it_moved_an_appointment_it_did_not_move() -> None:
+    """#105, seen with qwen3:4b: "your appointment has been moved" with no tool call. The
+    caller doesn't hear it, and the LLM is told to do it properly."""
+    lines: list[tuple[str, list[Call]]] = [
+        ("Can you move my appointment to Wednesday?", []),
+        (
+            "Wednesday at 11 please",
+            [
+                (
+                    "say",
+                    {
+                        "text": "Your appointment has been moved to Wednesday at 11 am. "
+                        "Anything else?"
+                    },
+                )
+            ],
+        ),
+    ]
+    _, hooks, model = await converse(example(), lines)
+    assert hooks.held == [("false_claim", "calendar.reschedule")]
+    assert not any("has been moved" in s for s in hooks.spoken)
+    assert any("Anything else?" in s for s in hooks.spoken)
+    assert any("calendar.reschedule has not succeeded" in p for p in model.prompts)
+
+
+@pytest.mark.anyio
+async def test_a_real_booking_can_be_announced() -> None:
+    tools = ConnectorBackend.for_spec(example(), call_id="call-1", caller=PRIYA, now=lambda: NOW)
+    tuesday = {"date": "2027-01-05", "time": "10:30", "name": "Priya Nair"}
+    lines: list[tuple[str, list[Call]]] = [
+        ("I'd like a cleaning", [("go_to", {"step": "booking"})]),
+        ("Tomorrow at half ten", [("calendar_book", tuesday)]),
+        ("Yes, that's right", []),
+        ("Am I booked then?", [("say", {"text": "Yes, you're booked for Tuesday at 10:30."})]),
+    ]
+    _, hooks, _ = await converse(example(), lines, tools)
+    assert hooks.tools == ["calendar.book"]
+    assert [h for h in hooks.held if h[0] != "confirm_before"] == []
+    assert "Yes, you're booked for Tuesday at 10:30." in hooks.spoken
     await tools.aclose()
