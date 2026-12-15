@@ -76,6 +76,10 @@ def test_describing_an_existing_appointment_is_not_a_claim_where_they_are_handle
         ("I'll cancel it. Shall I go ahead?", None),
         ("I'll book 9 am for you, okay?", None),
         ("I'll cancel it right away. Is there anything else?", "calendar.cancel"),
+        # Seen with qwen3:4b, which then never cancelled:
+        ("Yes, that's right. I'll proceed with the cancellation.", "calendar.cancel"),
+        ("I'll go ahead with the booking now.", "calendar.book"),
+        ("I'll process your rescheduling request.", "calendar.reschedule"),
         # Seen with qwen3:4b: the question offers something else; the update never happened.
         (
             "I'll update your record right away. Would you like me to reschedule it?",

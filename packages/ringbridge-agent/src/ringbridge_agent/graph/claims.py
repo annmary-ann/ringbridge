@@ -69,7 +69,10 @@ _DESCRIBED_BOOKING = re.compile(
 # Saying it will be done, in a reply that then does nothing.
 _PROMISE = re.compile(
     r"\b(?:i'?ll|i will|let me)\s+(?:go ahead and\s+|now\s+|just\s+)?"
-    r"(?P<verb>book|schedule|cancel|move|reschedule|change|update|send|text)\b",
+    r"(?P<verb>book|schedule|cancel|move|reschedule|change|update|send|text)\b"
+    r"|\b(?:i'?ll|i will|let me)\s+(?:now\s+)?(?:proceed with|process|go ahead with)\s+"
+    r"(?:the|your|this)\s+(?:\w+\s+)?(?P<noun>cancell?ation|booking|appointment|reschedul\w*|"
+    r"change|move|message)\b",
     re.IGNORECASE,
 )
 _PROMISED = {
@@ -81,6 +84,10 @@ _PROMISED = {
     "change": "calendar.reschedule",
     "send": "message.send",
     "text": "message.send",
+    "booking": "calendar.book",
+    "appointment": "calendar.book",
+    "resche": "calendar.reschedule",
+    "message": "message.send",
 }
 # A plain request to go ahead with what was just said. An offer of something else ("Would you
 # like me to reschedule it?") doesn't count.
@@ -121,7 +128,8 @@ def promise(text: str) -> str | None:
         if sentence.rstrip().endswith("?"):
             continue
         if m := _PROMISE.search(sentence):
-            return _PROMISED.get(m["verb"].lower(), "")
+            word = (m["verb"] or m["noun"]).lower()
+            return _PROMISED.get(word, _PROMISED.get(word[:6], ""))
     return None
 
 
