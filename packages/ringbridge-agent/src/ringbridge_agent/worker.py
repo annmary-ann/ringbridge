@@ -18,6 +18,7 @@ from typing import Any
 import httpx
 from livekit import rtc
 from livekit.agents import AgentServer, JobContext
+from opentelemetry import trace
 
 from ringbridge_agent import call, telemetry
 from ringbridge_agent.controlplane import ControlPlane
@@ -301,8 +302,11 @@ class WorkerHooks:
 
     def guardrail(self, kind: str, tool: str, arguments: dict[str, Any], detail: str) -> None:
         log.info(
-            "guardrail held a tool call",
+            "guardrail held a tool call or claim",
             extra={"guardrail": kind, "tool": tool, "arguments": arguments, "detail": detail},
+        )
+        trace.get_current_span().add_event(
+            "ringbridge.guardrail", {"guardrail": kind, "tool": tool}
         )
 
 

@@ -134,8 +134,27 @@ runs only when one of these holds:
 Only a plain yes counts: "yes", "sure", "that's right", "haan ji", "theek hai". Anything that
 hedges or changes the request is not a yes: "sure... actually, wait", "yes but make it 10",
 "hmm", "hold on". The latest answer counts, and each yes allows one call. A held call is logged
-(`guardrail held a tool call`) and shows in simulation transcripts as `held >`; it is not sent
-as a tool call, because nothing ran.
+(`guardrail held a tool call or claim`) and shows in simulation transcripts as `held >`; it is
+not sent as a tool call, because nothing ran.
+
+**No claims without a tool.** Small models also say "your appointment has been moved" when
+nothing moved it, or "I'll update your record right away" and then do nothing. The runtime
+reads each reply sentence by sentence as it streams out:
+
+- a sentence saying an action was done (booked, moved, cancelled, sent) is not spoken unless
+  that tool succeeded earlier in the call. If the reply starts with one, the caller hears "One
+  moment." instead;
+- a reply that promises an action ("I'll cancel it") and calls no tool is spoken.
+
+Either way the LLM is then told what really happened and what to do: use the tool, or first
+move to the step that has it. It replies again. This happens at most three times per call. A
+question is never a claim ("Shall I book it?"). In a step that handles existing appointments,
+"your appointment is booked for Tuesday" describes one, so it isn't held there. Each claim is
+logged and added to the call's trace as a `ringbridge.guardrail` event (`false_claim` or
+`empty_promise`).
+
+Checking sentence by sentence means the caller waits for the first full sentence before hearing
+anything, which text-to-speech mostly does anyway.
 
 **Limits per node:**
 
