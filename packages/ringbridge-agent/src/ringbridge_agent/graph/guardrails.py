@@ -238,14 +238,18 @@ def _times_named(text: str) -> set[tuple[int, int]]:
 def read_back_in(agent_turn: str, tool: str, args: Mapping[str, Any]) -> bool:
     """Was the agent's turn a question that read this action back? It needn't be word for word,
     but a booking or move must name its time, and only that time: "5 pm or 5:30 pm, which would
-    you like?" offers a choice, and "5 pm, fine" picks one; neither confirms a booking."""
+    you like?" offers a choice, and "5 pm, fine" picks one; neither confirms a booking. A move
+    may also name the time it moves from ("from 10 am to 12 pm")."""
     if "?" not in agent_turn:
         return False
     if tool in ("calendar.book", "calendar.reschedule"):
         t = _time(args.get("time" if tool == "calendar.book" else "new_time"))
         if t is None or not mentions_time(agent_turn, t) or _CHOICE.search(agent_turn):
             return False
-        return _times_named(agent_turn) <= {(t.hour % 12, t.minute)}
+        others = _times_named(agent_turn) - {(t.hour % 12, t.minute)}
+        if tool == "calendar.reschedule" and len(others) == 1:
+            return re.search(r"\bfrom\b", agent_turn, re.IGNORECASE) is not None
+        return not others
     if tool == "calendar.cancel":
         return re.search(r"\bcancel", agent_turn, re.IGNORECASE) is not None
     if tool == "message.send":

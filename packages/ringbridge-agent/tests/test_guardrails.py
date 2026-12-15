@@ -202,3 +202,20 @@ def test_read_backs_in_words() -> None:
         "send a message by sms to this number: See you at 9."
     )
     assert say(BOOK, {"date": "Tuesday", "time": "9"}) == "an appointment, Tuesday at 9"
+
+
+def test_a_move_can_name_the_time_it_moves_from() -> None:
+    """Seen with qwen3:4b: the caller's yes to this never counted, so nothing moved."""
+    args = {"new_date": "2027-01-06", "new_time": "12:00", "current_date": "2027-01-05"}
+    turn = (
+        "So, I'll move your appointment from Tuesday, 5 January 2027, at 10 am to Wednesday, "
+        "6 January 2027, at 12 pm. Is that correct?"
+    )
+    assert read_back_in(turn, "calendar.reschedule", args)
+    # Still not for a booking, and still not when a move offers a choice.
+    assert not read_back_in(
+        "From 10 am to 12 pm, shall I book it?", "calendar.book", {"time": "12:00"}
+    )
+    assert not read_back_in(
+        "I can move it to 11 am or 12 pm, which would you like?", "calendar.reschedule", args
+    )

@@ -63,6 +63,11 @@ def test_describing_an_existing_appointment_is_not_a_claim_where_they_are_handle
         ("I'll send you the address.", "message.send"),
         ("Shall I book it?", None),
         ("Let me check the calendar.", None),
+        # Seen with qwen3:4b: a read-back phrased as a plan, then asked. Not a promise.
+        ("I'll move your appointment from Tuesday at 10 am to Wednesday. Is that okay?", None),
+        ("I'll cancel it. Shall I go ahead?", None),
+        ("I'll book 9 am for you, okay?", None),
+        ("I'll cancel it right away. Is there anything else?", "calendar.cancel"),
     ],
 )
 def test_promises(reply: str, tool: str | None) -> None:

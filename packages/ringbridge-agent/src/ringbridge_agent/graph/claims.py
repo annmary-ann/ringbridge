@@ -76,6 +76,13 @@ _PROMISED = {
     "send": "message.send",
     "text": "message.send",
 }
+_ASKS_TO_GO_AHEAD = re.compile(
+    r"\b(?:is that|is this|does that|does this|that|this)\s+(?:\w+\s+)?"
+    r"(?:ok(?:ay)?|right|correct|alright|all right|fine|work|sound good|good)\b"
+    r"|\b(?:shall|should|can|may) i\b|\bwould you like me\b|\bdo you want me\b"
+    r"|\b(?:ok(?:ay)?|alright|correct|right)\s*\?",
+    re.IGNORECASE,
+)
 _SENTENCE_END = re.compile(r"[.!?\n]+(?:\s+|$)")
 HOLDING = "One moment."
 MAX_STEERS = 3  # per call: a model that keeps claiming gets told a few times, then left be
@@ -97,7 +104,11 @@ def done_claim(sentence: str, *, existing: bool = False) -> str | None:
 
 def promise(text: str) -> str | None:
     """The tool a reply promises to use ("I'll cancel it"), or "" when the verb doesn't say
-    which ("I'll update your record"); None if it promises nothing."""
+    which ("I'll update your record"); None if it promises nothing. A reply that ends by
+    asking to go ahead is a read-back ("I'll move it to 11 am. Is that okay?"), not a promise;
+    "I'll update your record. Anything else?" still is one."""
+    if _ASKS_TO_GO_AHEAD.search(_split(text.rstrip())[-1] if text.strip() else ""):
+        return None
     for sentence in _SENTENCE_END.split(text):
         if sentence.rstrip().endswith("?"):
             continue
