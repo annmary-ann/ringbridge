@@ -33,6 +33,11 @@ def anyio_backend() -> str:
         ("I've cancelled tomorrow's appointment.", "calendar.cancel"),
         ("Cancel ho gaya.", "calendar.cancel"),
         ("I've sent you a text with the details.", "message.send"),
+        # Seen with qwen3:4b, after nothing was cancelled:
+        ("I've confirmed your appointment cancellation for Tuesday.", "calendar.cancel"),
+        ("Your appointment is canceled.", "calendar.cancel"),
+        ("The cancellation has been processed.", "calendar.cancel"),
+        ("I've confirmed your appointment for Tuesday at 9 am.", "calendar.book"),
         ("Shall I book it for 9 am?", None),  # a question is not a claim
         ("Has it been cancelled?", None),
         ("Let me check what's free.", None),
@@ -47,6 +52,9 @@ def test_describing_an_existing_appointment_is_not_a_claim_where_they_are_handle
     described = "I see your appointment is booked for Tuesday at 10 am."
     assert done_claim(described) == "calendar.book"
     assert done_claim(described, existing=True) is None
+    looked_up = "I've confirmed your appointment is on Tuesday at 10 am."
+    assert done_claim(looked_up) == "calendar.book"
+    assert done_claim(looked_up, existing=True) is None
     # Strong claims count everywhere.
     assert done_claim("Your cleaning has been booked.", existing=True) == "calendar.book"
     assert done_claim("You're all set.", existing=True) == "calendar.book"
@@ -68,6 +76,11 @@ def test_describing_an_existing_appointment_is_not_a_claim_where_they_are_handle
         ("I'll cancel it. Shall I go ahead?", None),
         ("I'll book 9 am for you, okay?", None),
         ("I'll cancel it right away. Is there anything else?", "calendar.cancel"),
+        # Seen with qwen3:4b: the question offers something else; the update never happened.
+        (
+            "I'll update your record right away. Would you like me to reschedule it?",
+            "",
+        ),
     ],
 )
 def test_promises(reply: str, tool: str | None) -> None:

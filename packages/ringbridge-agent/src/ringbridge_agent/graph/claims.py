@@ -43,6 +43,9 @@ _DONE: dict[str, re.Pattern[str]] = {
     "calendar.cancel": re.compile(
         r"\b(?:i'?ve|i have|has been|have been|is now|it'?s now|is|successfully)\s+"
         r"(?:\w+\s+){0,2}?cancell?ed\b"
+        r"|\b(?:i'?ve|i have|we'?ve|we have)\s+(?:now\s+)?(?:confirmed|processed|done|completed)"
+        r"\s+(?:\w+\s+){0,3}?cancell?ation\b"
+        r"|\bcancell?ation\s+(?:is|has been)\s+(?:now\s+)?(?:confirmed|processed|done|complete)"
         r"|\bcancel (?:ho gay[ai]|kar diy[ai])\b",
         re.IGNORECASE,
     ),
@@ -57,7 +60,10 @@ _DONE: dict[str, re.Pattern[str]] = {
 # appointments (one with reschedule or cancel tools).
 _DESCRIBED_BOOKING = re.compile(
     r"\b(?:booking|appointment|cleaning|check-?up|visit)\s+(?:is|has been)\s+"
-    r"(?:confirmed|booked|scheduled|made|set)\b",
+    r"(?:confirmed|booked|scheduled|made|set)\b"
+    r"|\b(?:i'?ve|i have|we'?ve|we have)\s+(?:now\s+)?(?:confirmed|made|set up)\s+"
+    r"(?:your|the|an?)\s+(?:appointment|booking|visit|cleaning|check-?up)\b"
+    r"(?!\s+cancell?ation)",
     re.IGNORECASE,
 )
 # Saying it will be done, in a reply that then does nothing.
@@ -76,10 +82,12 @@ _PROMISED = {
     "send": "message.send",
     "text": "message.send",
 }
+# A plain request to go ahead with what was just said. An offer of something else ("Would you
+# like me to reschedule it?") doesn't count.
 _ASKS_TO_GO_AHEAD = re.compile(
     r"\b(?:is that|is this|does that|does this|that|this)\s+(?:\w+\s+)?"
     r"(?:ok(?:ay)?|right|correct|alright|all right|fine|work|sound good|good)\b"
-    r"|\b(?:shall|should|can|may) i\b|\bwould you like me\b|\bdo you want me\b"
+    r"|\b(?:shall|should|can|may) i (?:go ahead|proceed|do that|do it|confirm)\b"
     r"|\b(?:ok(?:ay)?|alright|correct|right)\s*\?",
     re.IGNORECASE,
 )
