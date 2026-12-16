@@ -31,6 +31,7 @@ DEFAULT_ADMIN_URL = "postgresql://ringbridge:ringbridge@localhost:5435/ringbridg
 REPO = Path(__file__).resolve().parents[3]
 EXAMPLE_SPEC = REPO / "examples" / "dental-clinic" / "agent.yaml"
 TENANT_TABLES = (
+    "post_call_runs",
     "outbox",
     "webhook_endpoints",
     "call_events",
@@ -80,6 +81,7 @@ def settings(database_url: str) -> Settings:
         worker_token=SecretStr(WORKER_TOKEN),
         sip_reconcile_interval_s=0,  # tests call reconcile themselves
         outbox_dispatch_interval_s=0,  # tests dispatch themselves
+        postcall_interval_s=0,
     )
 
 

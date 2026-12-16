@@ -100,7 +100,7 @@ FastAPI + SQLAlchemy 2 + Alembic on Postgres 16.
 
 ### 3.4 Durable workflows
 
-Anything that must survive a crash or retry runs as a durable workflow on **DBOS Transact**, backed by Postgres ([ADR-0006](adr/0006-durable-workflows-on-postgres.md), [spike](spikes/workflow-engine.md)). Campaign calls use a DBOS queue partitioned by SIP trunk, which enforces per-trunk concurrency:
+Anything that must survive a crash or retry runs as a durable job backed by Postgres ([ADR-0006](adr/0006-durable-workflows-on-postgres.md), [spike](spikes/workflow-engine.md)). Post-call and the outbox are single-step jobs, claimed with a lease in plain Postgres. Campaign calls are planned on **DBOS Transact**, with a queue partitioned by SIP trunk that enforces per-trunk concurrency:
 
 | Workflow | Trigger | Steps |
 |---|---|---|
@@ -258,7 +258,7 @@ The agent tells the caller it is connecting them and places them on hold audio. 
 
 ### 5.4 Post-call
 
-The transcript is assembled from turn events (the agent's own STT and LLM text, so no second transcription is needed). A stronger model then extracts the outcome schema with structured output. The result is validated against the schema (one repair attempt) and written. Outbox rows are created per connector, follow-up rules are evaluated, and `call.analyzed` fires.
+The transcript is assembled from turn events (the agent's own STT and LLM text, so no second transcription is needed), with tool results in line. The agent's LLM, or one model set for all agents, then extracts the outcome schema with structured output. The result is validated against the schema (one repair attempt) and written, or flagged as failed with its problems, never guessed. `call.analyzed` fires in the same transaction. Follow-up rules come next. Details: [post-call.md](post-call.md).
 
 ## 6. Latency budget
 

@@ -480,6 +480,10 @@ def show_call(
                 call_id = matches[0]["id"]
             call = c.request("GET", f"/v1/calls/{call_id}")
             transcript = c.request("GET", f"/v1/calls/{call_id}/transcript")
+            try:
+                analysis = c.request("GET", f"/v1/calls/{call_id}/analysis")
+            except ApiError:
+                analysis = None  # not ended yet, or ended before post-call existed
         except ApiError as e:
             fail(str(e))
     lines = [f"{call['direction']} {call['status']} ({call['end_reason'] or 'in progress'})"]
@@ -492,7 +496,24 @@ def show_call(
         lines.append(
             f"[{secs // 60:02d}:{secs % 60:02d}] {line['speaker'].capitalize()}: {line['text']}"
         )
-    emit(call | {"transcript": transcript["lines"]}, "\n".join(lines), as_json)
+    lines += _analysis_lines(analysis)
+    emit(
+        call | {"transcript": transcript["lines"], "analysis": analysis}, "\n".join(lines), as_json
+    )
+
+
+def _analysis_lines(analysis: dict[str, Any] | None) -> list[str]:
+    if analysis is None:
+        return []
+    status = analysis["status"]
+    if status == "done":
+        return ["outcome:", *(f"  {k}: {v}" for k, v in (analysis["outcome"] or {}).items())]
+    if status == "failed":
+        why = analysis["problems"] or [analysis["last_error"] or "unknown"]
+        return ["outcome: failed, not guessed", *(f"  {p}" for p in why)]
+    if status == "skipped":
+        return [f"outcome: skipped ({analysis['last_error']})"]
+    return ["outcome: not read yet"]
 
 
 # ------------------------------------------------------------------ connectors

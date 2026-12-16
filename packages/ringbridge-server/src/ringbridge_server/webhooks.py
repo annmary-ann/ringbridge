@@ -184,9 +184,8 @@ async def enqueue_call_analyzed(
 ) -> int:
     """`call.analyzed` once post-call extraction has written its outcome for a call.
 
-    The post-call workflow does not exist yet; when it lands it calls this inside the same
-    transaction that stores the outcome, with the extracted fields (summary, outcome, ...) as
-    `analysis`.
+    `postcall.py` calls this inside the transaction that stores the outcome, with the validated
+    fields (summary, outcome, ...) as `analysis`.
     """
     data: dict[str, Any] = {"call_id": str(call.id), "analysis": analysis}
     envelope = new_envelope(

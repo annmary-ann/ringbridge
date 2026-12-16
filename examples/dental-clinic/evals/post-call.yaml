@@ -1,0 +1,307 @@
+# Labelled calls for post-call extraction (#23). `python -m ringbridge_server.extraction_eval`
+# scores the agent's LLM on them: enum and boolean fields exactly, `summary` only for validity.
+# Lines are "Agent: ..." or "Caller: ..."; `[action: tool succeeded|failed]` is what a tool really did.
+# Fictional people and numbers.
+cases:
+  - id: book-cleaning
+    end_reason: agent_hangup
+    transcript: |
+      Agent: Hi, this is Asha, Smile Dental's AI assistant. How can I help?
+      Caller: Hi, I'd like to book a cleaning. It's my first time at your clinic.
+      Agent: Happy to help. Tuesday at 10 or 11:30, which suits you?
+      Caller: 10 is good. My name is Meera Thomas.
+      Agent: A cleaning on Tuesday at 10 for Meera Thomas. Shall I book it?
+      Caller: Yes please.
+      [action: calendar.book succeeded]
+      Agent: You're booked for Tuesday at 10. See you then!
+    expect: { outcome: booked, existing_patient: false, urgent: false }
+
+  - id: book-checkup-existing
+    end_reason: agent_hangup
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Hi, it's Priya Nair, I've been coming to you for years. I need my yearly check-up.
+      [action: crm.lookup_contact succeeded]
+      Agent: Welcome back, Priya. Thursday at 4 is free. Shall I book a check-up then?
+      Caller: Perfect, yes.
+      [action: calendar.book succeeded]
+      Agent: Done, Thursday at 4. Anything else?
+      Caller: No, thanks.
+    expect: { outcome: booked, existing_patient: true, urgent: false }
+
+  - id: book-failed-then-info
+    end_reason: caller_hangup
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: I'm new here. Can I get a filling done Saturday morning?
+      Agent: Saturday at 9:30 is open. Shall I book it?
+      Caller: Yes.
+      [action: calendar.book failed]
+      Agent: I'm sorry, that slot was just taken and I couldn't book it. Would another day work?
+      Caller: Never mind, I'll call back next week.
+    expect: { outcome: info_only, existing_patient: false, urgent: false }
+
+  - id: book-says-booked-but-no-tool
+    end_reason: caller_hangup
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: I want a braces consultation for my son, he's 12. We haven't been to you before.
+      Agent: The consultation is free and takes 30 minutes. Monday at 5 is available.
+      Caller: Hmm, let me check with my husband first and call back.
+      Agent: Of course. Monday at 5 should be fine for you then.
+    expect: { outcome: info_only, existing_patient: false, urgent: false }
+
+  - id: reschedule-existing
+    end_reason: agent_hangup
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: This is Ravi Menon. I have an appointment on the fifth at 10 and need to move it.
+      Agent: I see it. Would Wednesday the sixth at 10 work instead?
+      Caller: Yes, that's better.
+      Agent: Moving your appointment to Wednesday the sixth at 10. Okay?
+      Caller: Okay.
+      [action: calendar.reschedule succeeded]
+      Agent: Done, you're now on Wednesday at 10.
+    expect: { outcome: rescheduled, existing_patient: true, urgent: false }
+
+  - id: cancel-existing
+    end_reason: agent_hangup
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Hi, Ravi Menon here. Please cancel my appointment on the fifth, I'm travelling.
+      Agent: Cancel your appointment on January fifth at 10, is that right?
+      Caller: Yes.
+      [action: calendar.cancel succeeded]
+      Agent: It's cancelled. Call us when you're back to book again.
+    expect: { outcome: cancelled, existing_patient: true, urgent: false }
+
+  - id: cancel-not-found
+    end_reason: transferred
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: I want to cancel my appointment, it's under Joseph Kurian, I'm a regular.
+      [action: calendar.availability succeeded]
+      Agent: I can't find an appointment under that name. Let me put you through to the front desk.
+      Caller: Okay.
+    expect: { outcome: handoff, existing_patient: true, urgent: false }
+
+  - id: prices
+    end_reason: caller_hangup
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: How much is a cleaning? I'm thinking of switching dentists.
+      Agent: Cleaning and polishing is 1,500 rupees and takes about 45 minutes.
+      Caller: And a check-up?
+      Agent: A check-up with X-ray is 800 rupees.
+      Caller: Okay, thanks, I'll think about it.
+    expect: { outcome: info_only, existing_patient: false, urgent: false }
+
+  - id: hours
+    end_reason: caller_hangup
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Are you open on Sunday?
+      Agent: We're closed on Sundays. Monday to Saturday we're open from 9 to 7.
+      Caller: Got it, thanks.
+    expect: { outcome: info_only, existing_patient: false, urgent: false }
+
+  - id: wrong-number
+    end_reason: caller_hangup
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Oh, is this not Kochi Pizza House? I wanted to order.
+      Agent: No, this is a dental clinic. I'm sorry, I can't help with that.
+      Caller: Sorry, wrong number.
+    expect: { outcome: info_only, existing_patient: false, urgent: false }
+
+  - id: service-not-offered
+    end_reason: caller_hangup
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Do you do eye tests? I need new glasses.
+      Agent: I'm sorry, we're a dental clinic, so we don't do eye tests.
+      Caller: Oh okay. Bye.
+    expect: { outcome: info_only, existing_patient: false, urgent: false }
+
+  - id: sales-call
+    end_reason: agent_hangup
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Hello, I'm calling from Bright Ads, we'd love to help your clinic get more patients online.
+      Agent: Thanks, but I can't help with that. You can email the clinic if you'd like.
+      Caller: Can I speak to the owner?
+      Agent: I'm sorry, I can't put sales calls through. Goodbye.
+    expect: { outcome: info_only, existing_patient: false, urgent: false }
+
+  - id: urgent-swelling-handoff
+    end_reason: transferred
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: My face is swollen on one side and my tooth is really painful. I've never been to you.
+      Agent: I'm sorry, that sounds urgent. Let me connect you to the clinic right now.
+      Caller: Please, thank you.
+    expect: { outcome: handoff, existing_patient: false, urgent: true }
+
+  - id: urgent-bleeding-booked
+    end_reason: agent_hangup
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Priya Nair here. My gum has been bleeding a little since yesterday when I brush.
+      [action: crm.lookup_contact succeeded]
+      Agent: I'm sorry to hear that. Today at 3 is free for a check-up. Shall I book it?
+      Caller: Yes please.
+      [action: calendar.book succeeded]
+      Agent: Booked for today at 3.
+    expect: { outcome: booked, existing_patient: true, urgent: true }
+
+  - id: pain-question-only
+    end_reason: caller_hangup
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: I've had a toothache for two days. Do you take walk-ins?
+      Agent: We see appointments first, but walk-ins are welcome if there's a gap. Would you like me to book a slot?
+      Caller: No, I'll just come by later.
+    expect: { outcome: info_only, existing_patient: false, urgent: true }
+
+  - id: asks-for-person
+    end_reason: transferred
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Can I talk to a real person please?
+      Agent: Of course, putting you through to the front desk now.
+    expect: { outcome: handoff, existing_patient: false, urgent: false }
+
+  - id: billing-handoff
+    end_reason: transferred
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: I'm a patient, I was charged twice for my filling last week.
+      Agent: I'm sorry about that. I can't see bills, so let me put you through to the front desk.
+      Caller: Okay.
+    expect: { outcome: handoff, existing_patient: true, urgent: false }
+
+  - id: insurance-question
+    end_reason: caller_hangup
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Do you accept Star Health insurance? I'm looking for a new dentist.
+      Agent: I can't check insurance details. The front desk can, would you like me to connect you?
+      Caller: No, I'll call during the day. Thanks.
+    expect: { outcome: info_only, existing_patient: false, urgent: false }
+
+  - id: voicemail-outbound
+    end_reason: voicemail
+    transcript: |
+      Caller: Hi, you've reached Anil. I can't take your call, please leave a message after the beep.
+      Agent: Hi Anil, this is Asha from Smile Dental, reminding you of your appointment tomorrow at 10. Please call us back.
+    expect: { outcome: voicemail, existing_patient: true, urgent: false }
+
+  - id: no-answer-outbound
+    end_reason: no_answer
+    transcript: |
+      Agent: Hello? This is Asha from Smile Dental. Hello?
+    expect: { outcome: no_answer, urgent: false }
+
+  - id: reschedule-then-cancel
+    end_reason: agent_hangup
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Ravi Menon. I wanted to move my appointment on the fifth, but actually just cancel it.
+      Agent: Cancel your appointment on the fifth at 10?
+      Caller: Yes, cancel it.
+      [action: calendar.cancel succeeded]
+      Agent: Cancelled. Anything else?
+      Caller: No.
+    expect: { outcome: cancelled, existing_patient: true, urgent: false }
+
+  - id: book-for-child-new
+    end_reason: agent_hangup
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: My daughter has a cavity, the school dentist said she needs a filling. We're new.
+      Agent: I can book a filling. Friday at 4:30?
+      Caller: That works. Her name is Diya Varghese.
+      Agent: A filling for Diya Varghese, Friday at 4:30. Shall I book it?
+      Caller: Yes.
+      [action: calendar.book succeeded]
+      Agent: All set for Friday at 4:30.
+    expect: { outcome: booked, existing_patient: false, urgent: false }
+
+  - id: hindi-mix-booking
+    end_reason: agent_hangup
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Haan, mujhe ek check-up chahiye. First time aa raha hoon.
+      Agent: Sure. Saturday at 11 is free. Shall I book it?
+      Caller: Haan, book kar do. Naam Arjun Singh.
+      [action: calendar.book succeeded]
+      Agent: Booked, Saturday at 11 for Arjun Singh.
+    expect: { outcome: booked, existing_patient: false, urgent: false }
+
+  - id: malayalam-mix-hours
+    end_reason: caller_hangup
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Clinic evide aanu? Where exactly is it?
+      Agent: We're in Kochi. I can send you the address by SMS if you like.
+      Caller: Okay, no problem, I'll find it. Thanks.
+    expect: { outcome: info_only, existing_patient: false, urgent: false }
+
+  - id: caller-hangs-up-early
+    end_reason: caller_hangup
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Hello?
+    expect: { outcome: info_only, existing_patient: false, urgent: false }
+
+  - id: reschedule-failed-handoff
+    end_reason: transferred
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Ravi Menon, I need to move my appointment to next week.
+      Agent: Moving it to Monday the 11th at 10. Okay?
+      Caller: Yes.
+      [action: calendar.reschedule failed]
+      Agent: Sorry, I couldn't move it. Let me put you through to the front desk.
+    expect: { outcome: handoff, existing_patient: true, urgent: false }
+
+  - id: braces-booked
+    end_reason: agent_hangup
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: I'd like a braces consultation for myself. I'm 24, never been to your clinic.
+      Agent: The consultation is free. Wednesday at 6 is open, shall I book it?
+      Caller: Sure. Name's Kiran Das.
+      [action: calendar.book succeeded]
+      Agent: Booked for Wednesday at 6, Kiran.
+    expect: { outcome: booked, existing_patient: false, urgent: false }
+
+  - id: sensitive-teeth-info
+    end_reason: caller_hangup
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: I'm a patient there. My teeth feel sensitive to cold. Is that normal?
+      Agent: I can't give medical advice, but a dentist can look at it. Would you like a check-up?
+      Caller: Maybe later, thanks.
+    expect: { outcome: info_only, existing_patient: true, urgent: false }
+
+  - id: emergency-weekend
+    end_reason: transferred
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: My son fell and knocked out a tooth, there's a lot of bleeding! We're your patients.
+      Agent: That's urgent. I'm connecting you to the clinic right now.
+    expect: { outcome: handoff, existing_patient: true, urgent: true }
+
+  - id: robot-question-then-book
+    end_reason: agent_hangup
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Are you a robot?
+      Agent: I'm an AI assistant for Smile Dental. I can book appointments or connect you to a person.
+      Caller: Fine. Book me a cleaning tomorrow morning, I'm new.
+      Agent: Tomorrow at 9:30 is free. Book it?
+      Caller: Yes, name's Sara Joseph.
+      [action: calendar.book succeeded]
+      Agent: Booked, tomorrow at 9:30.
+    expect: { outcome: booked, existing_patient: false, urgent: false }

@@ -25,8 +25,8 @@ from ringbridge_core.events import (
     payload_of,
     render_transcript,
 )
-from ringbridge_server import routing, webhooks
-from ringbridge_server.api.deps import ProjectDep, SessionDep, SipDep
+from ringbridge_server import postcall, routing, webhooks
+from ringbridge_server.api.deps import ProjectDep, SessionDep, SettingsDep, SipDep
 from ringbridge_server.api.internal_auth import require_worker
 from ringbridge_server.models import (
     DEFAULT_PROJECT_ID,
@@ -34,6 +34,7 @@ from ringbridge_server.models import (
     AgentVersion,
     Call,
     PhoneNumber,
+    PostCallRun,
     SipTrunk,
 )
 from ringbridge_server.models import CallEvent as CallEventRow
@@ -303,7 +304,11 @@ async def _decision(session: SessionDep, call: Call) -> InboundRoute:
 
 @internal.post("/{call_id}/events", responses={404: {"description": "Call not found"}})
 async def ingest_events(
-    call_id: uuid.UUID, batch: EventBatch, session: SessionDep, project_id: ProjectDep
+    call_id: uuid.UUID,
+    batch: EventBatch,
+    session: SessionDep,
+    project_id: ProjectDep,
+    settings: SettingsDep,
 ) -> IngestResult:
     """Store a batch of events. Safe to retry: events already stored are skipped by id.
 
@@ -349,6 +354,7 @@ async def ingest_events(
             call.end_reason = e.reason
             call.started_at = call.started_at or e.occurred_at
             await webhooks.enqueue_call_ended(session, call, e)
+            await postcall.schedule(session, call, grace_s=settings.postcall_grace_s)
         elif isinstance(e, ToolResult) and webhooks.booking_of(e) is not None:
             await webhooks.enqueue_booking_created(session, call, e)
 
@@ -447,6 +453,30 @@ async def _events(
     if types:
         stmt = stmt.where(CallEventRow.type.in_(types))
     return list(await session.scalars(stmt.order_by(CallEventRow.seq, CallEventRow.id)))
+
+
+class AnalysisOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    status: str = Field(description="pending, done, failed (see problems) or skipped")
+    outcome: dict[str, Any] | None = Field(description="The post_call.extract fields, validated")
+    problems: list[str] = Field(description="Why the answer was rejected, when it failed")
+    last_error: str | None
+    attempts: int
+    model: str | None
+    completed_at: datetime | None
+
+
+@public.get("/{call_id}/analysis", responses={404: {"description": "Not found"}})
+async def get_analysis(
+    call_id: uuid.UUID, session: SessionDep, project_id: ProjectDep
+) -> AnalysisOut:
+    """The call's outcome, read from its transcript after it ended (`post_call.extract`)."""
+    await _call_or_404(session, project_id, call_id)
+    run = await session.get(PostCallRun, call_id)
+    if run is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no post-call run for this call yet")
+    return AnalysisOut.model_validate(run)
 
 
 @public.get("/{call_id}/events", responses={404: {"description": "Not found"}})

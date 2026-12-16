@@ -114,12 +114,25 @@ spec:
         tools: [call.end]
 
   post_call:
+    # Read from each finished call by the agent's LLM (docs/post-call.md). Descriptions go into
+    # its prompt: say what each value means, or the answer is a guess.
     extract:
       outcome:
         type: enum
         values: [booked, rescheduled, cancelled, info_only, handoff, no_answer, voicemail]
-      lead_status: { type: enum, values: [new, qualified, unqualified, customer] }
-      summary: { type: string, max_words: 80 }
+        description: >-
+          handoff: the call was put through to a person, whatever else happened. booked: a new
+          appointment, and calendar.book succeeded. rescheduled: calendar.reschedule succeeded.
+          cancelled: calendar.cancel succeeded. no_answer: nobody answered (an outbound call).
+          voicemail: an answering machine answered. info_only: anything else, including a
+          booking or change that failed or was only talked about.
+      existing_patient:
+        type: boolean
+        description: >-
+          The caller was a patient here before this call: they say so, mention an earlier
+          visit, or had an appointment booked before the call. Booking during this call
+          doesn't count.
+      summary: { type: string, max_words: 80, description: "What the caller wanted and what happened." }
       urgent: { type: boolean, description: "Pain, swelling or bleeding was mentioned." }
     follow_ups:
       - when: outcome == 'booked'

@@ -1,6 +1,6 @@
 # ADR-0006: Durable workflows on Postgres with DBOS Transact
 
-- Status: Accepted (spike #6, 2026-11-21)
+- Status: Accepted (spike #6, 2026-11-21); amended 2026-12-16 (#23, #24), see below
 - Date: 2026-11-19 (proposed), 2026-11-21 (accepted)
 
 ## Context
@@ -31,3 +31,16 @@ Use **DBOS Transact** (`dbos`, MIT). Its durable workflows and steps are checkpo
 - Run DBOS system-schema migrations as an explicit deploy and CI step, never on first use (the spike hit a race).
 - Plan executor identity and recovery for multi-worker deployments (stable executor IDs or explicit recovery). Verify in #23.
 - Every step is at-least-once: idempotency is mandatory, not optional.
+
+## Amendment (2026-12-16): one-step jobs stay in plain Postgres
+
+The outbox dispatcher (#24) and post-call (#23) turned out to be one step each: claim a row, do
+one thing outside, record the result. Each runs on its own table with a lease committed before
+the outside call, `FOR UPDATE SKIP LOCKED`, a check that the claim still stands before writing
+the result, and jittered backoff. That is the part of the custom engine the spike found works,
+with none of the parts it warned about: no multi-step checkpoints, schedules or per-key
+concurrency. Crash tests for both are in the test suite.
+
+DBOS is still the plan where those parts matter: outbound campaigns with per-trunk concurrency
+(M3), delayed follow-ups and recurring schedules. It is adopted then, behind the same internal
+interface, and the one-step jobs can move onto it if that proves simpler.
