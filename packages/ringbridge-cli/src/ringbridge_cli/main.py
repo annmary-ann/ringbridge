@@ -47,6 +47,11 @@ sim_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(connectors_app, name="connectors")
+outbox_app = typer.Typer(
+    help="Webhooks, CRM updates and messages waiting to go out, or that failed.",
+    no_args_is_help=True,
+)
+app.add_typer(outbox_app, name="outbox")
 app.add_typer(sim_app, name="sim")
 
 Server = Annotated[
@@ -404,6 +409,58 @@ def list_calls(
         for x in calls
     ]
     emit(calls, "\n".join(lines) or "no calls yet", as_json)
+
+
+@outbox_app.command("list")
+def list_outbox(
+    dead: Annotated[bool, typer.Option("--dead", help="Only rows that gave up.")] = False,
+    limit: Annotated[int, typer.Option(help="How many, newest first.")] = 50,
+    server: Server = DEFAULT_SERVER,
+    as_json: Json = False,
+) -> None:
+    """What the server still has to send, has sent, or gave up on."""
+    params: dict[str, Any] = {"limit": limit} | ({"status": "dead"} if dead else {})
+    with connect(server) as c:
+        try:
+            rows = c.request("GET", "/v1/outbox", params=params)
+        except ApiError as e:
+            fail(str(e))
+    lines = [
+        f"{x['id'][:8]}  {x['created_at'][:19]}  {x['status']:9} {x['event_type']:22} "
+        f"{x['attempts']} attempt(s)" + (f"  {x['last_error']}" if x["last_error"] else "")
+        for x in rows
+    ]
+    emit(rows, "\n".join(lines) or ("nothing dead" if dead else "the outbox is empty"), as_json)
+
+
+@outbox_app.command("replay")
+def replay_outbox(
+    ids: Annotated[
+        list[str] | None,
+        typer.Argument(help="Dead rows to send again (ids from outbox list); none: all of them."),
+    ] = None,
+    server: Server = DEFAULT_SERVER,
+    as_json: Json = False,
+) -> None:
+    """Send dead rows again. They keep their idempotency keys, so nothing is done twice."""
+    with connect(server) as c:
+        try:
+            body: dict[str, Any] = {}
+            if ids:
+                dead = c.request("GET", "/v1/outbox", params={"status": "dead", "limit": 500})
+                body["ids"] = [_full_id(i, dead) for i in ids]
+            result = c.request("POST", "/v1/outbox/replay", json=body)
+        except ApiError as e:
+            fail(str(e))
+    emit(result, f"requeued {result['requeued']} row(s)", as_json)
+
+
+def _full_id(short: str, rows: list[dict[str, Any]]) -> str:
+    matches = [r["id"] for r in rows if r["id"].startswith(short)]
+    if len(matches) != 1:
+        found = "no dead row" if not matches else f"{len(matches)} dead rows"
+        fail(f"{found} with an id starting '{short}' (see: ringbridge outbox list --dead)")
+    return str(matches[0])
 
 
 @calls_app.command("show")

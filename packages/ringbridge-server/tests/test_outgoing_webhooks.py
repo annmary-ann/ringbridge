@@ -23,7 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from ringbridge_core.webhooks import SIGNATURE_HEADER, verify
-from ringbridge_server import webhooks, worker_auth
+from ringbridge_server import outbox, webhooks, worker_auth
 from ringbridge_server.db import make_sessionmaker
 from ringbridge_server.models import Call, OutboxEvent
 
@@ -88,7 +88,7 @@ def _ev(event_id: str, seq: int, seconds: float, type_: str, **fields: Any) -> d
 
 
 async def _dispatch(engine: AsyncEngine, receiver: Receiver, **kwargs: Any) -> Any:
-    return await webhooks.dispatch_pending(
+    return await outbox.dispatch_pending(
         make_sessionmaker(engine), transport=httpx.MockTransport(receiver), **kwargs
     )
 
@@ -311,7 +311,7 @@ async def test_a_destination_that_turns_out_private_is_dead_lettered_unsent(
         row = (await session.scalars(select(OutboxEvent))).one()
         row.url = "http://169.254.169.254/latest/meta-data"
 
-    report = await webhooks.dispatch_pending(maker)  # the real, guarded transport
+    report = await outbox.dispatch_pending(maker)  # the real, guarded transport
     assert (report.delivered, report.retried, report.dead) == (0, 0, 1)
     row = (await _outbox(engine))[0]
     assert row.status == "dead"

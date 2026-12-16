@@ -90,10 +90,13 @@ Delivery is at-least-once, and retries may arrive out of order relative to other
 - Deduplicate on the envelope `id` (or the `idempotency-key` header).
 - Do not assume events arrive in the order they happened once a retry is involved.
 
-Retries back off exponentially: 30 s, 60 s, 120 s and so on (capped at 1 hour), for 5 attempts
-in total. After that the outbox row is dead-lettered (`status: dead`, with `attempts` and
-`last_error`) and kept for inspection. The dispatcher polls every 5 seconds by default; see
-`RINGBRIDGE_WEBHOOK_*` settings in [control-plane.md](control-plane.md).
+Retries back off exponentially: about 30 s, 60 s, 120 s and so on (capped at 1 hour), with
+jitter (each wait is between half and all of that), for 5 attempts in total. After that the
+outbox row is dead-lettered (`status: dead`, with `attempts` and `last_error`). See dead rows
+with `ringbridge outbox list --dead`, and send them again with `ringbridge outbox replay`: a
+replay keeps the envelope `id` and idempotency key. The dispatcher polls every 5 seconds by
+default; see the `RINGBRIDGE_OUTBOX_*` settings in [control-plane.md](control-plane.md) (the
+older `RINGBRIDGE_WEBHOOK_*` names still work).
 
 ## Signing
 

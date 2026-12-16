@@ -43,6 +43,8 @@ number then reaches your own agent.
 | `call test DESTINATION --as NUMBER [--no-wait] [--timeout]` | The agent on NUMBER calls DESTINATION through its trunk; prints the transcript when the call ends |
 | `calls list [--limit]` | Recent calls |
 | `calls show ID` | A call's details and transcript; the short id from `calls list` works |
+| `outbox list [--dead] [--limit]` | Webhooks, CRM updates and messages waiting to go out, sent, or given up on, with the last error |
+| `outbox replay [IDS...]` | Send dead rows again (these, or all of them). They keep their idempotency keys, so nothing is done twice |
 | `connectors list` | Connectors installed here, built-in and third-party, and the kinds each backs ([connectors](connectors/README.md)) |
 | `sim run AGENT SCENARIOS [--seeds] [--only] [--out] [--markdown] ...` | Run scenarios against an agent in text mode, with an LLM playing each caller; exits 1 if a scenario misses its pass rate. Needs `ringbridge-cli[sim]` ([simulation](simulation.md)) |
 

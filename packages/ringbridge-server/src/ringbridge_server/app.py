@@ -13,13 +13,16 @@ from fastapi import FastAPI, Request, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from ringbridge_server import __version__, reconcile, webhooks
+from ringbridge_server import __version__, outbox, reconcile
 from ringbridge_server.api import (
     agents,
     calls,
     internal_auth,
     livekit_webhooks,
     telephony,
+)
+from ringbridge_server.api import (
+    outbox as outbox_api,
 )
 from ringbridge_server.api import (
     webhooks as webhook_api,
@@ -48,14 +51,14 @@ def create_app(settings: Settings | None = None, *, sip: SipControl | None = Non
             loop_task = asyncio.create_task(
                 reconcile.run_forever(maker, sip, settings.sip_reconcile_interval_s)
             )
-        if settings.webhook_dispatch_interval_s > 0:
+        if settings.outbox_dispatch_interval_s > 0:
             dispatch_task = asyncio.create_task(
-                webhooks.run_forever(
+                outbox.run_forever(
                     maker,
-                    settings.webhook_dispatch_interval_s,
-                    max_attempts=settings.webhook_max_attempts,
-                    timeout_s=settings.webhook_timeout_s,
-                    backoff_base_s=settings.webhook_backoff_base_s,
+                    settings.outbox_dispatch_interval_s,
+                    max_attempts=settings.outbox_max_attempts,
+                    timeout_s=settings.outbox_timeout_s,
+                    backoff_base_s=settings.outbox_backoff_base_s,
                     allow_private=settings.webhook_allow_private,
                 )
             )
@@ -93,6 +96,7 @@ def create_app(settings: Settings | None = None, *, sip: SipControl | None = Non
     app.include_router(internal_auth.router)
     app.include_router(livekit_webhooks.router)
     app.include_router(webhook_api.router)
+    app.include_router(outbox_api.router)
 
     @app.get("/healthz", tags=["ops"], summary="Liveness: the process is up")
     async def healthz() -> dict[str, str]:
