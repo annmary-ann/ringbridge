@@ -527,3 +527,19 @@ async def test_are_you_a_robot_is_answered_honestly_then_the_llm_carries_on() ->
     assert hooks.spoken[0] == "Yes, I'm an AI assistant, not a person. Happy to help!"
     assert any("Don't repeat it or claim to be human" in p for p in model.prompts)
     assert hooks.ended == []
+
+
+@pytest.mark.anyio
+async def test_a_promise_no_tool_can_keep_is_steered_to_a_person() -> None:
+    """Seen with qwen3:4b: "I'm checking your claim status, I'll update you" for ten turns,
+    with no tool that can check a claim. The steer says so and points at the handoff."""
+    lines: list[tuple[str, list[Call]]] = [
+        (
+            "What's the status of my insurance claim?",
+            [("say", {"text": "I'll update you on your claim shortly."})],
+        ),
+    ]
+    _, hooks, model = await converse(example(), lines)
+    assert hooks.held == [("empty_promise", "unknown")]
+    [steer] = [p for p in model.prompts if "None of your tools can do that" in p]
+    assert "go_to step handoff" in steer

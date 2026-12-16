@@ -457,8 +457,20 @@ class GraphRuntime:
         return outcome
 
     def _hint(self, tool: str) -> str:
-        """How the LLM can get `tool` done from the current step."""
+        """How the LLM can get `tool` done from the current step; for "" (a promise no tool
+        keeps, like "I'll check your claim and update you"), how to stop promising it."""
         node = self.state.node
+        if not tool:
+            person = self.state.escape_route()
+            offer = (
+                f"offer to put them through to a person (go_to step {person})"
+                if person
+                else "offer to take a message so someone can call them back"
+            )
+            return (
+                "None of your tools can do that, so it isn't happening: don't say you are "
+                f"working on it. Tell the caller plainly that you can't do it here, and {offer}."
+            )
         if tool in node.tools:
             return f"Use {tool} now."
         nodes = self.spec.spec.graph.nodes
