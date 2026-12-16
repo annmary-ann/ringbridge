@@ -107,13 +107,24 @@ class Held:
 
 
 @dataclass(frozen=True)
+class IntentSeen:
+    """The caller said something every step acts on (a person, opt-out, robot, emergency)."""
+
+    intent: str
+    text: str
+    action: str
+    node: str
+    type: Literal["intent"] = "intent"
+
+
+@dataclass(frozen=True)
 class Ended:
     by: Literal["agent", "caller", "turn_limit", "error"]
     reason: str
     type: Literal["end"] = "end"
 
 
-Event = Turn | ToolCall | ToolResult | Held | Transition | Ended
+Event = Turn | ToolCall | ToolResult | Held | IntentSeen | Transition | Ended
 
 
 @dataclass
@@ -283,6 +294,9 @@ class _Hooks:
 
     def guardrail(self, kind: str, tool: str, arguments: dict[str, Any], detail: str) -> None:
         self.t.events.append(Held(kind, tool, dict(arguments), detail, self.node()))
+
+    def intent(self, intent: str, said: str, action: str) -> None:
+        self.t.events.append(IntentSeen(intent, said, action, self.node()))
 
     def tool_result(
         self,

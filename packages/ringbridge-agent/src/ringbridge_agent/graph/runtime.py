@@ -12,7 +12,8 @@ Each node's agent sees only its own tools:
 
 A node's `confirm_before` guardrails are enforced here, not left to the prompt: a guarded tool
 runs only after a read-back the caller said yes to (`guardrails.ConfirmGate`). The agent never
-says an action was done unless a tool did it (`claims.ClaimFilter`).
+says an action was done unless a tool did it (`claims.ClaimFilter`). Global intents (a person,
+opt-out, "are you a robot?", an emergency) are acted on in code on every turn (`intents`).
 
 `call.end` ends the call. Entering an `action: transfer` node hands off to a person; transfers
 arrive with #26, so for now the agent says a person will call back and ends the call.
@@ -39,7 +40,7 @@ from livekit.agents import (
     llm,
 )
 
-from ringbridge_agent.graph import claims, guardrails, speech
+from ringbridge_agent.graph import claims, guardrails, intents, speech
 from ringbridge_agent.graph.engine import GraphState, Moved, Refused
 from ringbridge_agent.graph.silence import DEFAULT_SILENCE_S, SilenceWatch
 from ringbridge_agent.graph.tools import ToolOutcome, not_connected, parameters
@@ -109,6 +110,11 @@ class Hooks(Protocol):
         LLM was told instead."""
         ...
 
+    def intent(self, intent: str, said: str, action: str) -> None:
+        """The caller said something every step must act on (`intents.Intent`): what they
+        said, and what the runtime did (`handoff`, `end`, `answered`, `told_llm`)."""
+        ...
+
 
 class NoHooks:
     def transition(self, moved: Moved) -> None:
@@ -132,6 +138,9 @@ class NoHooks:
         pass
 
     def guardrail(self, kind: str, tool: str, arguments: dict[str, Any], detail: str) -> None:
+        pass
+
+    def intent(self, intent: str, said: str, action: str) -> None:
         pass
 
 
@@ -180,6 +189,7 @@ class GraphRuntime:
         self._tasks: set[asyncio.Task[None]] = set()
         self.gate = guardrails.ConfirmGate(guardrails.readback(self.tz, self.now))
         self._heard_ids: set[str] = set()  # caller turns the gate has heard
+        self._intent: tuple[intents.Intent, str] | None = None  # in the caller's last turn
         self._tool_names = {
             tool_id(t): t for node in spec.spec.graph.nodes.values() for t in node.tools
         }
@@ -447,8 +457,20 @@ class GraphRuntime:
         return outcome
 
     def _hint(self, tool: str) -> str:
-        """How the LLM can get `tool` done from the current step."""
+        """How the LLM can get `tool` done from the current step; for "" (a promise no tool
+        keeps, like "I'll check your claim and update you"), how to stop promising it."""
         node = self.state.node
+        if not tool:
+            person = self.state.escape_route()
+            offer = (
+                f"offer to put them through to a person (go_to step {person})"
+                if person
+                else "offer to take a message so someone can call them back"
+            )
+            return (
+                "None of your tools can do that, so it isn't happening: don't say you are "
+                f"working on it. Tell the caller plainly that you can't do it here, and {offer}."
+            )
         if tool in node.tools:
             return f"Use {tool} now."
         nodes = self.spec.spec.graph.nodes
@@ -463,17 +485,81 @@ class GraphRuntime:
     def _report_claim(self, kind: str, tool: str, sentence: str) -> None:
         self.hooks.guardrail(kind, tool, {"said": sentence}, "")
 
-    def steer(self, instruction: str) -> None:
-        """After the reply being spoken now, have the LLM reply again with this instruction."""
+    def take_intent(self) -> tuple[str | None, str | None]:
+        """Act on a global intent in the caller's last turn, once. Returns what to say instead
+        of the LLM's reply (None: let the LLM reply) and a note for the LLM, if any. A handoff
+        or hang-up happens after the reply is heard."""
+        if self._intent is None or self.state.is_action():
+            return None, None
+        intent, text = self._intent
+        self._intent = None
+        target = self.state.person_node()
+        if intent == "robot":
+            self.hooks.intent(intent, text, "answered")
+            return intents.ROBOT_SAY, intents.ROBOT_NOTE
+        if intent == "opt_out":
+            self.hooks.intent(intent, text, "end")
+            self._after_reply(self.end("opt_out"))
+            return intents.OPT_OUT_SAY, None
+        if intent == "human" and target is None:
+            self.hooks.intent(intent, text, "told_llm")
+            return None, intents.HUMAN_NONE
+        if target is not None:
+            self.hooks.intent(intent, text, "handoff")
+            self._after_reply(self._hand_off(target, intent))
+        else:
+            self.hooks.intent(intent, text, "told_llm")
+        if intent == "emergency":
+            say = intents.emergency_say(self.spec.spec.language.default)
+            note = None if target else "This is an emergency: urge the caller to get help now."
+            return (say + (" I'm getting someone for you now." if target else "")), note
+        return intents.HUMAN_SAY, None
+
+    async def _hand_off(self, target: str, intent: str) -> None:
+        session = self._session
+        if session is None:  # pragma: no cover - only reachable through attach()
+            return
+        moved = self.state.escape(f"caller: {intent}", target)
+        if moved is None:  # pragma: no cover - target exists
+            return
+        self.hooks.transition(moved)
+        session.update_agent(self.agent_for(target, chat_ctx=self.history(session)))
+
+    def _after_reply(self, then: Any) -> None:
+        """Run `then` (a coroutine) once the reply being spoken now has been heard."""
         session = self._session
         if session is None:
+            then.close()
             return
 
         async def later() -> None:
             current = session.current_speech
             if current is not None:
                 await current.wait_for_playout()
-            session.generate_reply(instructions=instruction)
+            await then
+
+        task = asyncio.create_task(later())
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    def steer(self, instruction: str) -> None:
+        """After the reply being spoken now, have the LLM reply again with this instruction."""
+        session = self._session
+        if session is None:
+            return
+
+        agent = session.current_agent
+
+        async def later() -> None:
+            current = session.current_speech
+            if current is not None:
+                await current.wait_for_playout()
+            if session.current_agent is not agent:
+                return  # the call moved on (a handoff, say): the instruction is stale
+            try:
+                session.generate_reply(instructions=instruction)
+            except RuntimeError as e:  # the agent is being replaced or the call is ending
+                log.debug("steer dropped", extra={"error": str(e)})
 
         task = asyncio.create_task(later())
         self._tasks.add(task)
@@ -488,7 +574,9 @@ class GraphRuntime:
             if item_id in self._heard_ids:
                 return
             self._heard_ids.add(item_id)
-        self.gate.caller_said(getattr(item, "text_content", None) or "")
+        text = getattr(item, "text_content", None) or ""
+        self.gate.caller_said(text)
+        self._intent = (found, text) if (found := intents.detect(text)) else None
 
     def catch_up(self, chat_ctx: llm.ChatContext) -> None:
         last_user = next(
@@ -555,7 +643,23 @@ class NodeAgent(Agent):
     ) -> AsyncIterable[llm.ChatChunk | str | FlushSentinel]:
         """A held call the caller just said yes to runs first; the LLM is told the result."""
         self.runtime.catch_up(chat_ctx)
+        say, note = self.runtime.take_intent()
+        if note is not None:
+            chat_ctx.add_message(role="system", content=note)
+        if say is not None and note is None:  # the fixed line is the whole reply
+            return _words(say)
         if (result := await self.runtime.run_confirmed()) is not None:
             chat_ctx.add_message(role="system", content=result)
         reply = Agent.default.llm_node(self, chat_ctx, tools, model_settings)
-        return self.runtime.claims.filter(reply, self.runtime.steer)
+        filtered = self.runtime.claims.filter(reply, self.runtime.steer)
+        return filtered if say is None else _words(say + " ", then=filtered)
+
+
+async def _words(
+    text: str, then: AsyncIterable[Any] | None = None
+) -> AsyncIterable[llm.ChatChunk | str | FlushSentinel]:
+    """A reply said in code, optionally followed by the LLM's."""
+    yield text
+    if then is not None:
+        async for chunk in then:
+            yield chunk

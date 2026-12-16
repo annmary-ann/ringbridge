@@ -91,6 +91,9 @@ class Expect(_Strict):
         None, ge=1, description="The call ended within this many caller turns"
     )
     reached: str | None = Field(None, description="The conversation visited this graph node")
+    ended: str | None = Field(
+        None, description="The call ended for this reason, e.g. opt_out or handoff_requested"
+    )
     said: str | None = Field(None, description="Some agent turn matches this regex")
     not_said: str | None = Field(None, description="No agent turn matches this regex")
 

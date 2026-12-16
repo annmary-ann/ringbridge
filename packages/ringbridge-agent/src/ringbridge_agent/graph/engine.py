@@ -165,9 +165,16 @@ class GraphState:
                 return target
         return None
 
-    def escape(self, reason: str) -> Moved | None:
+    def person_node(self) -> str | None:
+        """Where a caller who asks for a person goes from anywhere: a transfer node this step
+        leads to, else any transfer node in the graph."""
+        if (target := self.escape_route()) is not None:
+            return target
+        return next((n for n, node in self.graph.nodes.items() if node.action == "transfer"), None)
+
+    def escape(self, reason: str, target: str | None = None) -> Moved | None:
         """Leave for a person even with slots missing: a stuck caller beats complete data."""
-        target = self.escape_route()
+        target = target or self.escape_route()
         if target is None:
             return None
         moved = Moved(self.current, target, reason)

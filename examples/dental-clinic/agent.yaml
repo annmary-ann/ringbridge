@@ -28,6 +28,8 @@ spec:
     You can book, move or cancel appointments and answer questions from the clinic's FAQ.
     Never give medical advice. For pain with swelling or bleeding that won't stop,
     treat it as urgent and offer to connect the caller to the clinic.
+    You can't see bills, payments or insurance claims: for those, offer to put the caller
+    through to the front desk.
 
   disclosures:
     greeting: >-

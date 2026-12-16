@@ -187,6 +187,8 @@ def _transcript_lines(run: Run) -> list[str]:
         elif kind == "held":
             args = ", ".join(f"{k}={v}" for k, v in e["args"].items())
             out.append(f"  held > {e['name']}({args}) by {e['guardrail']}: {e['text']}")
+        elif kind == "intent":
+            out.append(f"  intent > {e['intent']}: {e['action']}")
         elif kind == "transition":
             out.append(f"  step > {e['from_node']} -> {e['to_node']}")
         elif kind == "end":

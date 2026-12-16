@@ -138,7 +138,8 @@ class ClaimFilter:
     """Per call: which side-effect tools have succeeded, and how often the agent was steered.
 
     `succeeded` is filled by the runtime after each tool runs. `tool_for` maps the LLM's tool
-    ids back to spec names, and `hint` says how to reach a tool from the current step."""
+    ids back to spec names, and `hint` says how to reach a tool from the current step ("": what
+    to do when no tool does what was promised)."""
 
     tool_for: Callable[[str], str | None]
     hint: Callable[[str], str]
@@ -215,11 +216,7 @@ class ClaimFilter:
             if promised is None or promised in self.succeeded:
                 return None
             self.on_claim("empty_promise", promised or "unknown", spoken.strip())
-            next_step = (
-                self.hint(promised)
-                if promised
-                else "Use the right tool or step now, or tell the caller plainly what happens next."
-            )
+            next_step = self.hint(promised)  # "" when no tool does what was promised
             message = (
                 "You told the caller you would do something, but no tool has done it. " + next_step
             )

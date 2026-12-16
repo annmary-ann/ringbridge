@@ -309,6 +309,13 @@ class WorkerHooks:
             "ringbridge.guardrail", {"guardrail": kind, "tool": tool}
         )
 
+    def intent(self, intent: str, said: str, action: str) -> None:
+        # The words stay out of the trace, like other call content; the log has them.
+        log.info("caller intent", extra={"intent": intent, "said": said, "action": action})
+        trace.get_current_span().add_event(
+            "ringbridge.intent", {"intent": intent, "action": action}
+        )
+
 
 async def _finish(
     ctx: JobContext,
