@@ -14,6 +14,13 @@ _ASYNC_DRIVER = "postgresql+asyncpg://"
 _PLAIN_SCHEMES = ("postgresql://", "postgres://", "postgresql+psycopg://", "postgresql+psycopg2://")
 
 
+def _old(name: str, webhook_suffix: str) -> AliasChoices:
+    """An outbox setting, also read from its name before #24 (RINGBRIDGE_WEBHOOK_...)."""
+    return AliasChoices(
+        f"RINGBRIDGE_{name.upper()}", f"RINGBRIDGE_WEBHOOK_{webhook_suffix.upper()}", name
+    )
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="RINGBRIDGE_", env_file=".env", extra="ignore", populate_by_name=True
@@ -57,12 +64,21 @@ class Settings(BaseSettings):
     # The LiveKit Agents worker name that dispatch rules send calls to.
     agent_name: str = "ringbridge"
 
-    # Outgoing webhooks (#31): how often pending outbox rows are delivered, and the retry policy.
-    # An interval of 0 turns the dispatcher loop off (deliveries then wait until it is back on).
-    webhook_dispatch_interval_s: float = Field(default=5, ge=0)
-    webhook_max_attempts: int = Field(default=5, ge=1, le=20)
-    webhook_timeout_s: float = Field(default=10, gt=0)
-    webhook_backoff_base_s: float = Field(default=30, ge=0)
+    # The outbox (#24, ADR-0010): webhooks, CRM updates and messages after a call. How often due
+    # rows are delivered, and the retry policy. An interval of 0 turns the dispatcher loop off
+    # (deliveries then wait until it is back on). The RINGBRIDGE_WEBHOOK_* names still work.
+    outbox_dispatch_interval_s: float = Field(
+        default=5, ge=0, validation_alias=_old("outbox_dispatch_interval_s", "dispatch_interval_s")
+    )
+    outbox_max_attempts: int = Field(
+        default=5, ge=1, le=20, validation_alias=_old("outbox_max_attempts", "max_attempts")
+    )
+    outbox_timeout_s: float = Field(
+        default=10, gt=0, validation_alias=_old("outbox_timeout_s", "timeout_s")
+    )
+    outbox_backoff_base_s: float = Field(
+        default=30, ge=0, validation_alias=_old("outbox_backoff_base_s", "backoff_base_s")
+    )
     # Deliver to loopback, private, link-local and other non-public addresses. Off by default
     # (SSRF guard, see ringbridge_server.egress); turn on for a receiver on your own machine.
     webhook_allow_private: bool = False

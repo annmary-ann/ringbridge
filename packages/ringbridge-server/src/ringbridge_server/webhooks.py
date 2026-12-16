@@ -1,27 +1,25 @@
-"""Signed outgoing webhooks, delivered through the outbox (#31, ADR-0010).
+"""Signed outgoing webhooks, delivered through the outbox (#31, ADR-0010; `outbox.py`).
 
 Producers (call ingestion, and later the post-call workflow) call the `enqueue_*` helpers inside
 the same transaction that writes the underlying fact, so an event and its deliveries are stored
 together or not at all. One outbox row is written per subscribed endpoint, snapshotting the
-destination URL and signing secret. The dispatcher then POSTs each due row, signed with
-HMAC-SHA256 over `"{timestamp}." + body` (see `ringbridge_core.webhooks`), retrying with
-exponential backoff and dead-lettering after `max_attempts`. Delivery is at-least-once: a crash
-mid-request leaves the row pending, and the retry carries the same envelope `id` and
+destination URL and signing secret. The outbox dispatcher then calls `deliver` for each due
+row: a POST signed with HMAC-SHA256 over `"{timestamp}." + body` (see
+`ringbridge_core.webhooks`). Delivery is at-least-once: a crash mid-request leaves the row
+claimed until its lease ends, and the retry carries the same envelope `id` and
 `idempotency-key`, so receivers can deduplicate.
 """
 
 from __future__ import annotations
 
-import asyncio
 import logging
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 import httpx
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ringbridge_core.events import CallEnded, CallStarted, ToolResult
 from ringbridge_core.webhooks import (
@@ -32,23 +30,11 @@ from ringbridge_core.webhooks import (
 )
 from ringbridge_server import egress
 from ringbridge_server.models import Call, OutboxEvent, WebhookEndpoint
+from ringbridge_server.outbox import Claimed, Context, DeliveryError
 
 log = logging.getLogger("ringbridge.webhooks")
 
 BOOKING_TOOL = "calendar.book"
-
-DEFAULT_MAX_ATTEMPTS = 5
-DEFAULT_TIMEOUT_S = 10.0
-DEFAULT_BACKOFF_BASE_S = 30.0
-BACKOFF_CAP_S = 3600.0
-BATCH_SIZE = 50
-
-
-@dataclass
-class DispatchReport:
-    delivered: int = 0
-    retried: int = 0
-    dead: int = 0
 
 
 # ------------------------------------------------------------------ payloads
@@ -213,66 +199,14 @@ async def enqueue_call_analyzed(
     return await enqueue_event(session, envelope)
 
 
-# ------------------------------------------------------------------ dispatch
+# ------------------------------------------------------------------ delivery
 
 
-def _backoff_s(attempts: int, base_s: float) -> float:
-    return float(min(BACKOFF_CAP_S, base_s * 2 ** max(attempts - 1, 0)))
-
-
-async def dispatch_pending(
-    maker: async_sessionmaker[AsyncSession],
-    *,
-    transport: httpx.AsyncBaseTransport | None = None,
-    now: datetime | None = None,
-    max_attempts: int = DEFAULT_MAX_ATTEMPTS,
-    timeout_s: float = DEFAULT_TIMEOUT_S,
-    backoff_base_s: float = DEFAULT_BACKOFF_BASE_S,
-    batch_size: int = BATCH_SIZE,
-    allow_private: bool = False,
-) -> DispatchReport:
-    """Deliver every due outbox row once. Rows are claimed with `FOR UPDATE SKIP LOCKED`, so
-    several dispatchers can run at once without delivering the same row twice concurrently.
-
-    Without a `transport`, deliveries go through `egress.guarded_transport`, which refuses
-    non-public destinations unless `allow_private`; a refused row is dead-lettered at once."""
-    current = now or datetime.now(UTC)
-    report = DispatchReport()
-    async with maker() as session, session.begin():
-        rows = list(
-            await session.scalars(
-                select(OutboxEvent)
-                .where(
-                    OutboxEvent.status == "pending",
-                    OutboxEvent.next_attempt_at <= current,
-                )
-                .order_by(OutboxEvent.next_attempt_at, OutboxEvent.created_at)
-                .limit(batch_size)
-                .with_for_update(skip_locked=True)
-            )
-        )
-        if not rows:
-            return report
-        if transport is None:
-            transport = egress.guarded_transport(allow_private=allow_private)
-        async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
-            for row in rows:
-                await _deliver(client, row, current, report, max_attempts, backoff_base_s)
-    log.info(
-        "webhook dispatch",
-        extra={"delivered": report.delivered, "retried": report.retried, "dead": report.dead},
-    )
-    return report
-
-
-async def _deliver(
-    client: httpx.AsyncClient,
-    row: OutboxEvent,
-    now: datetime,
-    report: DispatchReport,
-    max_attempts: int,
-    backoff_base_s: float,
-) -> None:
+async def deliver(row: Claimed, ctx: Context) -> None:
+    """POST one webhook, signed. Retried by the outbox on a network error or a non-2xx reply;
+    a destination the egress guard refuses is dead-lettered, since retrying can't help."""
+    if row.url is None or row.signing_secret is None:  # pragma: no cover - a CHECK prevents it
+        raise DeliveryError("webhook row without a URL or secret", retry=False)
     envelope = WebhookEnvelope.model_validate(row.payload)
     body = canonical_body(envelope)
     headers = signature_headers(
@@ -280,71 +214,17 @@ async def _deliver(
         body,
         envelope=envelope,
         idem_key=row.idem_key,
-        timestamp=int(now.timestamp()),
+        timestamp=int(ctx.now.timestamp()),
     )
-    error: str | None = None
     try:
-        response = await client.post(row.url, content=body, headers=headers)
-        if 200 <= response.status_code < 300:
-            row.status = "delivered"
-            row.delivered_at = now
-            row.last_error = None
-            row.attempts += 1
-            report.delivered += 1
-            return
-        error = f"HTTP {response.status_code}"
-    except httpx.HTTPError as e:
-        error = f"{type(e).__name__}: {e}"
+        response = await ctx.http.post(row.url, content=body, headers=headers)
     except egress.BlockedDestinationError as e:
-        # Retrying cannot help: the destination is refused, not unreachable.
-        row.attempts += 1
-        row.last_error = f"blocked destination: {e}"[:2000]
-        row.status = "dead"
-        report.dead += 1
         log.warning(
             "webhook destination blocked",
             extra={"event_id": envelope.id, "event_type": envelope.type, "error": str(e)},
         )
-        return
-    row.attempts += 1
-    row.last_error = error[:2000] if error else None
-    if row.attempts >= max_attempts:
-        row.status = "dead"
-        report.dead += 1
-        log.warning(
-            "webhook delivery dead-lettered",
-            extra={
-                "event_id": envelope.id,
-                "event_type": envelope.type,
-                "attempts": row.attempts,
-                "error": row.last_error,
-            },
-        )
-    else:
-        row.status = "pending"
-        row.next_attempt_at = now + timedelta(seconds=_backoff_s(row.attempts, backoff_base_s))
-        report.retried += 1
-
-
-async def run_forever(
-    maker: async_sessionmaker[AsyncSession],
-    interval_s: float,
-    *,
-    max_attempts: int = DEFAULT_MAX_ATTEMPTS,
-    timeout_s: float = DEFAULT_TIMEOUT_S,
-    backoff_base_s: float = DEFAULT_BACKOFF_BASE_S,
-    allow_private: bool = False,
-) -> None:
-    """Dispatch now, then every `interval_s`. Failures are logged; the loop keeps going."""
-    while True:
-        try:
-            await dispatch_pending(
-                maker,
-                max_attempts=max_attempts,
-                timeout_s=timeout_s,
-                backoff_base_s=backoff_base_s,
-                allow_private=allow_private,
-            )
-        except Exception:
-            log.exception("webhook dispatch failed")
-        await asyncio.sleep(interval_s)
+        raise DeliveryError(f"blocked destination: {e}", retry=False) from e
+    except httpx.HTTPError as e:
+        raise DeliveryError(f"{type(e).__name__}: {e}", retry=True) from e
+    if not 200 <= response.status_code < 300:
+        raise DeliveryError(f"HTTP {response.status_code}", retry=True)

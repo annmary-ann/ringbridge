@@ -29,10 +29,10 @@ Settings come from `RINGBRIDGE_*` environment variables or `.env`:
 | `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | the dev stack's | Also accepted with a `RINGBRIDGE_` prefix |
 | `RINGBRIDGE_SIP_RECONCILE_INTERVAL_S` | `300` | How often LiveKit's SIP setup is checked against the database; `0` turns it off |
 | `RINGBRIDGE_AGENT_NAME` | `ringbridge` | LiveKit Agents worker name that dispatch rules send calls to |
-| `RINGBRIDGE_WEBHOOK_DISPATCH_INTERVAL_S` | `5` | How often pending webhook outbox rows are delivered; `0` turns the dispatcher loop off |
-| `RINGBRIDGE_WEBHOOK_MAX_ATTEMPTS` | `5` | Delivery attempts before a webhook row is dead-lettered |
-| `RINGBRIDGE_WEBHOOK_TIMEOUT_S` | `10` | Timeout for one webhook delivery attempt |
-| `RINGBRIDGE_WEBHOOK_BACKOFF_BASE_S` | `30` | First retry delay; doubles per attempt, capped at 1 hour |
+| `RINGBRIDGE_OUTBOX_DISPATCH_INTERVAL_S` | `5` | How often due outbox rows (webhooks, CRM updates, messages) are delivered; `0` turns the dispatcher loop off |
+| `RINGBRIDGE_OUTBOX_MAX_ATTEMPTS` | `5` | Delivery attempts before a row is dead-lettered |
+| `RINGBRIDGE_OUTBOX_TIMEOUT_S` | `10` | Timeout for one delivery attempt |
+| `RINGBRIDGE_OUTBOX_BACKOFF_BASE_S` | `30` | First retry delay; doubles per attempt with jitter, capped at 1 hour |
 | `RINGBRIDGE_WEBHOOK_ALLOW_PRIVATE` | `false` | Allow webhook delivery to loopback and private addresses (development only; see [webhooks.md](webhooks.md#destinations)) |
 
 ## Health
@@ -178,12 +178,43 @@ Rebinding or pinning a number (`PATCH /v1/phone-numbers/{id}` with `agent_id` or
 `pinned_version`) applies to the next call; nothing restarts. Each number's current route is shown
 in `GET /v1/phone-numbers`. `caller.contact` is always `null` until contacts arrive (#35).
 
+## The outbox: side effects after a call
+
+Anything that changes another system after the fact (a webhook, a CRM update, a message to
+the caller) goes through the **outbox** (ADR-0010), so it happens once in effect: never lost
+when something crashes, never done twice when something retries.
+
+- **Written with the fact.** A producer writes the outbox row in the same transaction as what
+  it's about (a call ending, a post-call outcome), so both are stored or neither is. Each row
+  has an `idem_key` that names the effect; writing the same effect twice is a no-op.
+- **Delivered by kind.** `connector: webhook` rows are signed POSTs ([webhooks.md](webhooks.md)).
+  `connector: connector` rows call the agent's own connector: `crm.upsert_contact`,
+  `crm.log_call` or `messaging.send` (`outbox.enqueue_connector_call`; mid-call tools such as
+  booking stay synchronous). The connector is built from the agent version the row names.
+- **Crash-safe.** The dispatcher claims one row at a time with a lease (the delivery timeout plus
+  30 s) and commits the claim before sending. If it dies mid-send, the row comes back when the
+  lease ends and is sent again with the same key: webhook receivers get it as the
+  `idempotency-key` header, and connectors must return the first result for a key they've seen.
+  A slow run whose lease ran out can't overwrite the result of the run that took over. Several
+  dispatchers can run at once (`FOR UPDATE SKIP LOCKED`).
+- **Retries and dead letters.** A failure that can pass (a timeout, HTTP 5xx, a connector's
+  `UnavailableError`) is retried with exponential backoff and jitter; one that can't (a refused
+  destination, `InvalidRequestError`, `AuthError`) is dead-lettered at once, as is a row out of
+  attempts. `GET /v1/outbox?status=dead` or `ringbridge outbox list --dead` shows them, with
+  `last_error`; `POST /v1/outbox/replay` or `ringbridge outbox replay [IDS...]` sends them again.
+  Payloads aren't returned by the API: they can hold contact details and message bodies.
+
+The tests include the chaos cases: the dispatcher killed after the provider acted, the provider
+dropping the connection after acting, a dispatcher outliving its lease, and two dispatchers at
+once. In each, every effect happens exactly once.
+
 ## Outgoing webhooks
 
 Signed webhooks notify your own systems about `call.started`, `call.ended`, `call.analyzed` and
 `booking.created` events. Register endpoints under `/v1/webhook-endpoints` (URL, write-only
 signing secret, event subscriptions); deliveries are written to the **outbox** in the same
-transaction as the event itself and POSTed by the dispatcher with exponential-backoff retries.
+transaction as the event itself and POSTed by the dispatcher with exponential-backoff retries
+(see [the outbox](#the-outbox-side-effects-after-a-call)).
 `call.started` and `call.ended` fire from worker event ingestion (and from LiveKit closing a
 call), `booking.created` from a `calendar.book` result that carries a connector's appointment,
 and `call.analyzed` from the post-call outcome (`enqueue_call_analyzed`). Deliveries to
@@ -215,7 +246,7 @@ answers 503.
 | `calls` | `direction` (`inbound`, `outbound`, `web`) and `status` checked by constraints; one call per LiveKit room |
 | `call_events` | Append-only (`UPDATE` rejected); unique `(call_id, event_id)` makes ingestion idempotent |
 | `webhook_endpoints` | Delivery URL, write-only signing secret and event subscriptions per destination |
-| `outbox` | One row per pending webhook delivery (envelope, snapshotted URL/secret, `idem_key`, attempts, `next_attempt_at`); dead-lettered after the attempt limit |
+| `outbox` | One row per side effect: a webhook delivery (envelope, snapshotted URL and secret) or a connector call (agent version and arguments); `idem_key`, attempts, `next_attempt_at` (also the claim's lease), dead-lettered after the attempt limit |
 
 Every tenant table has `project_id`. Row-level security on it arrives with #46; until then all
 requests act on the default project.

@@ -65,7 +65,7 @@ def sip() -> InMemorySip:
     return InMemorySip()
 
 
-TABLES = "call_events, calls, phone_numbers, sip_trunks, agent_versions, agents"
+TABLES = "outbox, call_events, calls, phone_numbers, sip_trunks, agent_versions, agents"
 
 
 @pytest.fixture
@@ -84,6 +84,7 @@ def server(
         database_url=database_url,
         log_json=False,
         sip_reconcile_interval_s=0,
+        outbox_dispatch_interval_s=0,  # the outbox test dispatches nothing itself
         worker_token=SecretStr(WORKER_SECRET),
     )
     app = create_app(settings, sip=sip)
@@ -188,3 +189,33 @@ def test_call_test_waits_for_the_end(
     out = ok("call", "test", "+919800000001", "--as", "+914842000124")
     assert "completed (agent_ended)" in out
     assert "Agent: Hello from the test call." in out
+
+
+def test_dead_outbox_rows_are_listed_and_replayed(server: TestClient, database_url: str) -> None:
+    async def seed() -> None:
+        conn = await asyncpg.connect(database_url, timeout=3)
+        try:
+            for key in ("a", "b"):
+                await conn.execute(
+                    "INSERT INTO outbox (project_id, aggregate_type, connector, event_type, "
+                    "idem_key, status, attempts, last_error) VALUES ("
+                    "'00000000-0000-0000-0000-000000000001', 'call', 'connector', "
+                    "'messaging.send', $1, 'dead', 5, 'UnavailableError: down')",
+                    key,
+                )
+        finally:
+            await conn.close()
+
+    assert "the outbox is empty" in ok("outbox", "list")
+    asyncio.run(seed())
+    rows = as_json("outbox", "list", "--dead")
+    assert [r["status"] for r in rows] == ["dead", "dead"]
+    assert "messaging.send" in ok("outbox", "list", "--dead")
+    assert "UnavailableError: down" in ok("outbox", "list", "--dead")
+
+    assert "requeued 1 row(s)" in ok("outbox", "replay", rows[0]["id"][:8])
+    bad = run(cli.app, ["outbox", "replay", "ffffffff"])
+    assert bad.exit_code != 0
+    assert "no dead row with an id starting 'ffffffff'" in bad.output
+    assert "requeued 1 row(s)" in ok("outbox", "replay")
+    assert "nothing dead" in ok("outbox", "list", "--dead")

@@ -79,7 +79,7 @@ def settings(database_url: str) -> Settings:
         log_json=False,
         worker_token=SecretStr(WORKER_TOKEN),
         sip_reconcile_interval_s=0,  # tests call reconcile themselves
-        webhook_dispatch_interval_s=0,  # tests dispatch themselves
+        outbox_dispatch_interval_s=0,  # tests dispatch themselves
     )
 
 
