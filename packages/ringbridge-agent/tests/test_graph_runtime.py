@@ -119,6 +119,7 @@ class Recorder:
         self.data: list[dict[str, Any] | None] = []
         self.held: list[tuple[str, str]] = []
         self.spoken: list[str] = []  # the agent's turns, as the caller heard them
+        self.intents: list[tuple[str, str]] = []  # (intent, action)
 
     def transition(self, moved: Moved) -> None:
         self.moves.append(moved)
@@ -146,6 +147,27 @@ class Recorder:
     def guardrail(self, kind: str, tool: str, arguments: dict[str, Any], detail: str) -> None:
         self.held.append((kind, tool))
 
+    def intent(self, intent: str, said: str, action: str) -> None:
+        self.intents.append((intent, action))
+
+
+async def settle(runtime: GraphRuntime, session: AgentSession[Any]) -> None:
+    """Wait until the turn is over: a steered reply, a handoff and the next node's words."""
+    quiet = 0
+    while quiet < 3:  # a few idle ticks: a new agent's on_enter starts after update_agent
+        pending = [t for t in runtime._tasks if not t.done()]
+        speech = session.current_speech
+        if pending:
+            await asyncio.gather(*pending)
+        elif speech is not None and not speech.done():
+            await speech.wait_for_playout()
+        else:
+            quiet += 1
+        # Always yield: awaiting something already done doesn't, and the loop would spin.
+        await asyncio.sleep(0.01)
+        if pending or (speech is not None and not speech.done()):
+            quiet = 0
+
 
 async def converse(
     spec: AgentSpec,
@@ -163,11 +185,7 @@ async def converse(
         await session.start(runtime.start_agent())
         for user_line, _ in lines:
             await session.run(user_input=user_line)
-            # A steered reply, if the turn needed one. (Done tasks wait for their callback.)
-            while pending := [t for t in runtime._tasks if not t.done()]:
-                await asyncio.gather(*pending)
-                if session.current_speech is not None:
-                    await session.current_speech.wait_for_playout()
+            await settle(runtime, session)
         hooks.spoken = [
             i.text_content or ""
             for i in session.history.items
@@ -241,6 +259,10 @@ async def test_handoff_node_promises_a_call_back_and_ends() -> None:
     runtime, hooks, _ = await converse(example(), HANDOFF)
     assert runtime.state.current == "handoff"
     assert hooks.ended == ["handoff_requested"]
+    # Bleeding that won't stop is an emergency: the runtime hands off before the LLM can.
+    assert hooks.intents == [("emergency", "handoff")]
+    assert hooks.spoken[0].startswith("That sounds urgent."), hooks.spoken
+    assert "call 112" in hooks.spoken[0]
 
 
 @pytest.mark.anyio
@@ -450,3 +472,58 @@ async def test_a_real_booking_can_be_announced() -> None:
     assert [h for h in hooks.held if h[0] != "confirm_before"] == []
     assert "Yes, you're booked for Tuesday at 10:30." in hooks.spoken
     await tools.aclose()
+
+
+# ---------------------------------------------------------------- global intents (#17)
+
+
+@pytest.mark.anyio
+async def test_asking_for_a_person_hands_off_from_a_step_with_no_route_to_one() -> None:
+    """The reschedule step has no transition to the handoff node; a person is still reachable."""
+    lines: list[tuple[str, list[Call]]] = [
+        ("I need to move my appointment", [("go_to", {"step": "reschedule"})]),
+        ("Actually, can I talk to someone at the front desk?", [("say", {"text": "Sure!"})]),
+    ]
+    runtime, hooks, _ = await converse(example(), lines)
+    assert hooks.intents == [("human", "handoff")]
+    assert [(m.to_node, m.reason) for m in hooks.moves][-1] == ("handoff", "caller: human")
+    assert runtime.state.current == "handoff"
+    assert hooks.ended == ["handoff_requested"]
+    assert "Of course, let me get someone from the team for you." in hooks.spoken
+    assert "Sure!" not in hooks.spoken  # the LLM wasn't asked
+
+
+@pytest.mark.anyio
+async def test_with_no_one_to_hand_off_to_the_llm_is_told_to_say_so() -> None:
+    data = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    nodes = data["spec"]["graph"]["nodes"]
+    del nodes["handoff"]
+    for node in nodes.values():
+        node["transitions"] = [t for t in node.get("transitions", []) if t["to"] != "handoff"]
+    spec = AgentSpec.model_validate(data)
+    lines: list[tuple[str, list[Call]]] = [("Can I speak to a human?", [])]
+    _, hooks, model = await converse(spec, lines)
+    assert hooks.intents == [("human", "told_llm")]
+    assert hooks.ended == []
+    assert any("there is no one to transfer to" in p for p in model.prompts)
+
+
+@pytest.mark.anyio
+async def test_stop_calling_me_ends_the_call_and_records_the_opt_out() -> None:
+    lines: list[tuple[str, list[Call]]] = [("Please stop calling me.", [])]
+    _, hooks, _ = await converse(example(), lines)
+    assert hooks.intents == [("opt_out", "end")]
+    assert hooks.ended == ["opt_out"]
+    assert hooks.spoken[-1].startswith("Understood. I've made a note that you don't want")
+
+
+@pytest.mark.anyio
+async def test_are_you_a_robot_is_answered_honestly_then_the_llm_carries_on() -> None:
+    lines: list[tuple[str, list[Call]]] = [
+        ("Are you a robot? I want to book a cleaning.", [("say", {"text": "Happy to help!"})]),
+    ]
+    _, hooks, model = await converse(example(), lines)
+    assert hooks.intents == [("robot", "answered")]
+    assert hooks.spoken[0] == "Yes, I'm an AI assistant, not a person. Happy to help!"
+    assert any("Don't repeat it or claim to be human" in p for p in model.prompts)
+    assert hooks.ended == []

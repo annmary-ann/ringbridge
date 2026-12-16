@@ -156,6 +156,27 @@ logged and added to the call's trace as a `ringbridge.guardrail` event (`false_c
 Checking sentence by sentence means the caller waits for the first full sentence before hearing
 anything, which text-to-speech mostly does anyway.
 
+**Global intents, on every turn.** Some requests must work in every step, however the LLM is
+doing. The runtime spots them in the caller's words (`graph/intents.py`, English and common
+Hinglish) and acts in code before the LLM replies:
+
+| The caller | The agent | Then |
+|---|---|---|
+| has an emergency ("bleeding that won't stop", "can't breathe", "chest pain") | "That sounds urgent. If anyone is in danger right now, please hang up and call 112." | to a person |
+| asks for a person ("can I talk to someone at the front desk?") | "Of course, let me get someone from the team for you." | to a person |
+| opts out ("stop calling me", "take my number off your list") | "Understood. I've made a note that you don't want any more calls from us." | the call ends with reason `opt_out` |
+| asks "are you a robot?" | "Yes, I'm an AI assistant, not a person." | the LLM carries on, told not to claim otherwise |
+
+"To a person" means a node with `action: transfer`: one the current step leads to, else any in
+the graph, so a caller can reach a person even from a step with no route there. With no transfer
+node, the LLM is told to say honestly that no one can take the call, and to offer a message
+instead. The emergency number follows the country in `language.default` (`en-IN`: 112, `en-US`:
+911, `en-GB`: 999), or "your local emergency number". The most urgent intent wins: an emergency,
+then an opt-out, then a person. A refusal doesn't count ("no need for a person"), and neither
+does "I need someone to look at my tooth". Each intent is logged and added to the call's trace
+as a `ringbridge.intent` event; in simulations it shows as `intent >`. The do-not-call list that
+an opt-out feeds is #35; until then the call's end reason records it.
+
 **Limits per node:**
 
 - `max_turns`: after that many caller turns in the node, the call goes to a node with

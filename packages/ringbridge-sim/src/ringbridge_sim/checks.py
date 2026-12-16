@@ -60,6 +60,9 @@ def _one(run: Run, e: Expect, agent: AgentSpec) -> Check:
         ok = finished and n <= e.max_turns
         why = "" if ok else (f"{n} caller turns" + ("" if finished else ", never finished"))
         return Check(label, ok, why)
+    if e.ended is not None:
+        why = t.end.reason if t.end is not None else "never ended"
+        return Check(label, t.end is not None and t.end.reason == e.ended, why)
     if e.reached is not None:
         return Check(label, e.reached in run.visited, f"visited {sorted(run.visited)}")
     if e.said is not None:

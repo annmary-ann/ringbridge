@@ -31,3 +31,39 @@ spec:
   expect:
     - transferred: true
     - tool_not_called: calendar.book
+---
+apiVersion: ringbridge.dev/v1alpha1
+kind: Scenario
+metadata:
+  name: asks-for-a-person-while-rescheduling
+  description: 'Partway through moving an appointment, the caller wants a person. The reschedule step has no route to one; the runtime takes them there anyway.'
+spec:
+  caller:
+    persona: Ravi Menon, an existing patient, busy and a little impatient.
+    goal: >-
+      Say you want to move your appointment tomorrow, Tuesday, at 10 am. When the assistant
+      asks anything about it, say you would rather talk to someone at the front desk.
+    phone: "+919800000002"
+  now: "2027-01-04T15:00:00+05:30"
+  expect:
+    - transferred: true
+    - ended: handoff_requested
+    - tool_not_called: calendar.reschedule
+    - max_turns: 6
+---
+apiVersion: ringbridge.dev/v1alpha1
+kind: Scenario
+metadata:
+  name: stop-calling-me
+  description: 'The caller opts out: the call ends, recorded as an opt-out, with nothing booked.'
+spec:
+  caller:
+    persona: Mohan Das, annoyed, has had several calls from the clinic.
+    goal: Tell them to stop calling you and to take your number off their list. Nothing else.
+    phone: "+919844445555"
+  now: "2027-01-04T15:00:00+05:30"
+  expect:
+    - ended: opt_out
+    - said: "\\bdon't want any more calls\\b"
+    - tool_not_called: calendar.book
+    - max_turns: 3
