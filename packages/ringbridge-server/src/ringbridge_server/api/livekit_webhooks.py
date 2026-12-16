@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
-from ringbridge_server import webhooks
+from ringbridge_server import postcall, webhooks
 from ringbridge_server.api.deps import SessionDep, SettingsDep
 from ringbridge_server.models import Call, CallEvent
 
@@ -102,4 +102,5 @@ async def livekit_webhook(
         .on_conflict_do_nothing(index_elements=["call_id", "event_id"])
     )
     await webhooks.enqueue_call_ended_by_server(session, call)
+    await postcall.schedule(session, call, grace_s=settings.postcall_grace_s)
     return WebhookResult(event=event.event, room=room, action="closed")

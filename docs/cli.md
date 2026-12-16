@@ -42,7 +42,7 @@ number then reaches your own agent.
 | `numbers list` | Each number and what answers it right now |
 | `call test DESTINATION --as NUMBER [--no-wait] [--timeout]` | The agent on NUMBER calls DESTINATION through its trunk; prints the transcript when the call ends |
 | `calls list [--limit]` | Recent calls |
-| `calls show ID` | A call's details and transcript; the short id from `calls list` works |
+| `calls show ID` | A call's details, transcript and post-call outcome; the short id from `calls list` works |
 | `outbox list [--dead] [--limit]` | Webhooks, CRM updates and messages waiting to go out, sent, or given up on, with the last error |
 | `outbox replay [IDS...]` | Send dead rows again (these, or all of them). They keep their idempotency keys, so nothing is done twice |
 | `connectors list` | Connectors installed here, built-in and third-party, and the kinds each backs ([connectors](connectors/README.md)) |

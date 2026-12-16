@@ -52,6 +52,7 @@ CALL_STATUSES = (
 # Outgoing webhook events (#31). Mirrors ringbridge_core.webhooks.WEBHOOK_EVENT_TYPES.
 WEBHOOK_EVENT_TYPES = ("call.started", "call.ended", "call.analyzed", "booking.created")
 OUTBOX_STATUSES = ("pending", "delivered", "dead")
+POST_CALL_STATUSES = ("pending", "done", "failed", "skipped")
 
 # Tables whose rows may never change once written (enforced by trigger in the migrations).
 IMMUTABLE_TABLES = ("agent_versions", "call_events")
@@ -316,4 +317,37 @@ class OutboxEvent(Base):
     )
     last_error: Mapped[str | None] = mapped_column(Text)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created_at()
+
+
+class PostCallRun(Base):
+    """A call's post-call work (#23): reading its outcome from the transcript.
+
+    Written when the call ends, in the same transaction, and run by `postcall.py`. The row is
+    also the job: `next_attempt_at` is when it is due, and while a run holds it, the end of that
+    run's lease. `done` keeps the validated `outcome`; `failed` keeps the `problems` instead, so a
+    wrong answer is flagged, never stored as if it were right. `skipped`: nothing to read.
+    """
+
+    __tablename__ = "post_call_runs"
+    __table_args__ = (
+        CheckConstraint(_in("status", POST_CALL_STATUSES), name="status"),
+        CheckConstraint("attempts >= 0", name="attempts_non_negative"),
+        Index("ix_post_call_runs_status_next_attempt_at", "status", "next_attempt_at"),
+    )
+
+    call_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("calls.id", ondelete="CASCADE"), primary_key=True
+    )
+    project_id: Mapped[uuid.UUID] = _project_fk()
+    status: Mapped[str] = mapped_column(String(16), server_default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    last_error: Mapped[str | None] = mapped_column(Text)
+    outcome: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    problems: Mapped[list[str]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
+    model: Mapped[str | None] = mapped_column(String(200))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created_at()

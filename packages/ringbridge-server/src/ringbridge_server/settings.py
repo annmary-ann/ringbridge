@@ -79,6 +79,12 @@ class Settings(BaseSettings):
     outbox_backoff_base_s: float = Field(
         default=30, ge=0, validation_alias=_old("outbox_backoff_base_s", "backoff_base_s")
     )
+    # Post-call (#23): each finished call's outcome, read from its transcript by the agent's LLM.
+    # The run waits `grace` for the last transcript events; an interval of 0 turns the loop off.
+    postcall_interval_s: float = Field(default=5, ge=0)
+    postcall_grace_s: float = Field(default=10, ge=0)
+    postcall_timeout_s: float = Field(default=300, gt=0)
+    postcall_max_attempts: int = Field(default=4, ge=1, le=20)
     # Deliver to loopback, private, link-local and other non-public addresses. Off by default
     # (SSRF guard, see ringbridge_server.egress); turn on for a receiver on your own machine.
     webhook_allow_private: bool = False

@@ -33,6 +33,10 @@ Settings come from `RINGBRIDGE_*` environment variables or `.env`:
 | `RINGBRIDGE_OUTBOX_MAX_ATTEMPTS` | `5` | Delivery attempts before a row is dead-lettered |
 | `RINGBRIDGE_OUTBOX_TIMEOUT_S` | `10` | Timeout for one delivery attempt |
 | `RINGBRIDGE_OUTBOX_BACKOFF_BASE_S` | `30` | First retry delay; doubles per attempt with jitter, capped at 1 hour |
+| `RINGBRIDGE_POSTCALL_INTERVAL_S` | `5` | How often due post-call runs are looked for; `0` turns post-call off ([post-call.md](post-call.md)) |
+| `RINGBRIDGE_POSTCALL_GRACE_S` | `10` | Wait after a call ends before reading it, for the last transcript events |
+| `RINGBRIDGE_POSTCALL_TIMEOUT_S` | `300` | Time one extraction may take |
+| `RINGBRIDGE_POSTCALL_MAX_ATTEMPTS` | `4` | Tries when the LLM is down or slow, before the run is `failed` |
 | `RINGBRIDGE_WEBHOOK_ALLOW_PRIVATE` | `false` | Allow webhook delivery to loopback and private addresses (development only; see [webhooks.md](webhooks.md#destinations)) |
 
 ## Health
@@ -122,6 +126,8 @@ your server's URL.
 
 - `GET /v1/calls`: newest first, `?status=` to filter.
 - `GET /v1/calls/{id}` and `GET /v1/calls/{id}/events` (`?type=turn&type=tool_call` to filter).
+- `GET /v1/calls/{id}/analysis`: the outcome read from the call once it ended, or why it
+  couldn't be ([post-call.md](post-call.md)).
 - `GET /v1/calls/{id}/transcript`: speaker, text and milliseconds since the call started for
   each turn, plus `complete` once the call has ended. `?format=text` gives plain text:
 
@@ -246,6 +252,7 @@ answers 503.
 | `calls` | `direction` (`inbound`, `outbound`, `web`) and `status` checked by constraints; one call per LiveKit room |
 | `call_events` | Append-only (`UPDATE` rejected); unique `(call_id, event_id)` makes ingestion idempotent |
 | `webhook_endpoints` | Delivery URL, write-only signing secret and event subscriptions per destination |
+| `post_call_runs` | One per ended call: `status` (`pending`, `done`, `failed`, `skipped`), the validated `outcome` or the `problems`, attempts and `next_attempt_at` (also the lease) |
 | `outbox` | One row per side effect: a webhook delivery (envelope, snapshotted URL and secret) or a connector call (agent version and arguments); `idem_key`, attempts, `next_attempt_at` (also the claim's lease), dead-lettered after the attempt limit |
 
 Every tenant table has `project_id`. Row-level security on it arrives with #46; until then all

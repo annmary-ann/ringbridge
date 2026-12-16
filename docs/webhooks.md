@@ -28,8 +28,8 @@ Every delivery body is a JSON envelope:
 | `call.analyzed` | Post-call extraction wrote the call's outcome | `call_id`, `analysis` (the extracted fields, e.g. `outcome` and `summary`) |
 | `booking.created` | A connector booked an appointment during a call | `call_id`, `tool_call_id`, `tool_name`, `booking` (the appointment: `id`, `start`, `end`, `attendee`, `service`, `notes`, `status`) |
 
-`call.analyzed` is enqueued by the post-call workflow when it runs; the enqueue helper is
-`ringbridge_server.webhooks.enqueue_call_analyzed`.
+`call.analyzed` is sent once a call's outcome passes validation ([post-call.md](post-call.md)),
+in the same transaction that stores it. A call whose outcome failed validation sends none.
 
 `booking.created` fires only for a booking a connector actually made: a `calendar.book` tool
 result that carries the appointment. A book tool with no connector answers the caller that it

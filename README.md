@@ -66,6 +66,7 @@ Phone ─SIP─► LiveKit SIP ─► Agent workers (STT → LLM → TTS, graph 
 - [Architecture decision records](docs/adr/)
 - [Latency benchmark](docs/benchmarks/latency.md): where the time between caller and agent goes
 - [Simulated callers](docs/simulation.md): scenario suites that test an agent without a phone call
+- [Post-call](docs/post-call.md): each call's outcome, read from its transcript and validated
 
 ## Contributing
 

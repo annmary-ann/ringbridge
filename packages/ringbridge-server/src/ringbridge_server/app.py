@@ -13,7 +13,7 @@ from fastapi import FastAPI, Request, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from ringbridge_server import __version__, outbox, reconcile
+from ringbridge_server import __version__, outbox, postcall, reconcile
 from ringbridge_server.api import (
     agents,
     calls,
@@ -62,13 +62,21 @@ def create_app(settings: Settings | None = None, *, sip: SipControl | None = Non
                     allow_private=settings.webhook_allow_private,
                 )
             )
+        postcall_task = None
+        if settings.postcall_interval_s > 0:
+            postcall_task = asyncio.create_task(
+                postcall.run_forever(
+                    maker,
+                    settings.postcall_interval_s,
+                    timeout_s=settings.postcall_timeout_s,
+                    max_attempts=settings.postcall_max_attempts,
+                )
+            )
         yield
-        for task in (loop_task, dispatch_task):
-            if task is not None:
-                task.cancel()
-        await asyncio.gather(
-            *(t for t in (loop_task, dispatch_task) if t is not None), return_exceptions=True
-        )
+        tasks = [t for t in (loop_task, dispatch_task, postcall_task) if t is not None]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         await sip.aclose()
         await engine.dispose()
 

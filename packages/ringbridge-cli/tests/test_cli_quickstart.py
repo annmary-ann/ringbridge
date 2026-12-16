@@ -65,7 +65,9 @@ def sip() -> InMemorySip:
     return InMemorySip()
 
 
-TABLES = "outbox, call_events, calls, phone_numbers, sip_trunks, agent_versions, agents"
+TABLES = (
+    "post_call_runs, outbox, call_events, calls, phone_numbers, sip_trunks, agent_versions, agents"
+)
 
 
 @pytest.fixture
@@ -85,6 +87,7 @@ def server(
         log_json=False,
         sip_reconcile_interval_s=0,
         outbox_dispatch_interval_s=0,  # the outbox test dispatches nothing itself
+        postcall_interval_s=0,
         worker_token=SecretStr(WORKER_SECRET),
     )
     app = create_app(settings, sip=sip)
