@@ -536,11 +536,18 @@ class GraphRuntime:
         if session is None:
             return
 
+        agent = session.current_agent
+
         async def later() -> None:
             current = session.current_speech
             if current is not None:
                 await current.wait_for_playout()
-            session.generate_reply(instructions=instruction)
+            if session.current_agent is not agent:
+                return  # the call moved on (a handoff, say): the instruction is stale
+            try:
+                session.generate_reply(instructions=instruction)
+            except RuntimeError as e:  # the agent is being replaced or the call is ending
+                log.debug("steer dropped", extra={"error": str(e)})
 
         task = asyncio.create_task(later())
         self._tasks.add(task)
