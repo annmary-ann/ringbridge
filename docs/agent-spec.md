@@ -28,6 +28,7 @@ spec:
   disclosures: { greeting: "Hi, this is ... an AI assistant. This call is recorded." }
   business:    { timezone: Asia/Kolkata, hours: { mon-sat: "09:00-19:00", sun: closed }, knowledge: [...] }
   connectors:  { calendar: { provider: fake }, crm: {...}, messaging: {...} }
+  templates:   { booking-confirmation: { en-IN: { sms: "...", email: { subject, body } } } }
   graph:       { start: triage, nodes: { triage: {...}, booking: {...} } }
   post_call:   { extract: {...}, follow_ups: [...] }
 ```
@@ -65,8 +66,10 @@ Built-in tools: `calendar.availability`, `calendar.book`, `calendar.reschedule`,
 
 - `extract` declares the outcome schema the post-call workflow fills: `string` (optional `max_words`), `enum`, `number` or `boolean`.
 - `follow_ups` run when their `when` condition matches. A condition may use the extracted fields plus `attempt`, `direction` and `duration_s`. Each follow-up has exactly one action:
-  - `send: { channel, template, fallback }`
-  - `schedule_call: { after: 30m|2h|1d, within_window }`
+  - `send: { channel, template, fallback }`, with the text from `spec.templates`
+  - `schedule_call: { after: 30m|2h|1d, within_window }`, not run yet (outbound campaigns, M3)
+
+Conditions, templates, their variables and the messaging connectors are in [messaging.md](messaging.md).
 
 ## What the validator checks
 
@@ -77,8 +80,10 @@ Built-in tools: `calendar.availability`, `calendar.book`, `calendar.reschedule`,
 - a missing disclosure greeting
 - an unknown time zone
 - an override for a locale that isn't allowed
-- a follow-up condition using an unknown name
+- a follow-up condition using an unknown name, or anything but comparisons, `and`, `or` and `not`
 - a follow-up with zero or two actions
+- a follow-up naming a missing template, or one with no text for its channels in the default locale
+- a template using an unknown variable, an email template without a subject, or a subject on another channel
 
 **Warnings**, which pass unless `--strict`:
 - unreachable nodes
@@ -87,6 +92,8 @@ Built-in tools: `calendar.availability`, `calendar.book`, `calendar.reschedule`,
 - no way to end or transfer the call
 - the disclosure check turned off
 - `detect` with no other locales
+- a follow-up that sends with no messaging connector
+- a template for a locale the agent never uses
 
 Every message includes the file, the line and the path, e.g.:
 

@@ -12,5 +12,6 @@ docker run --rm --network ringbridge_default \
   -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_LINK_MODE=copy \
   -e RINGBRIDGE_TEST_DATABASE_URL=postgresql://ringbridge:ringbridge@postgres:5432/ringbridge \
   -e RINGBRIDGE_REQUIRE_DB=1 -e LIVEKIT_URL=ws://livekit:7880 \
+  -e RINGBRIDGE_TEST_MAILPIT=mailpit -e RINGBRIDGE_REQUIRE_MAILPIT=1 \
   ghcr.io/astral-sh/uv:0.10.12-python3.12-trixie-slim \
   sh -c "uv sync --locked -q && . /tmp/venv/bin/activate && $CMD"

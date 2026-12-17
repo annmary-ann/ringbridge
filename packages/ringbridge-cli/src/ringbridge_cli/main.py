@@ -502,12 +502,30 @@ def show_call(
     )
 
 
+def _follow_up_lines(follow_ups: list[dict[str, Any]]) -> list[str]:
+    lines = []
+    for f in follow_ups:
+        if f["status"] == "not_matched":
+            continue
+        what = f"{f.get('template', f.get('action', ''))}"
+        if f["status"] == "queued":
+            delivery = f.get("delivery") or {}
+            state = delivery.get("status", "queued")
+            if delivery.get("last_error"):
+                state += f": {delivery['last_error']}"
+            lines.append(f"  {what} by {f['channel']} to {f['to']}: {state}")
+        else:
+            lines.append(f"  {what}: {f['status']} ({f.get('reason', '')})")
+    return ["follow-ups:", *lines] if lines else []
+
+
 def _analysis_lines(analysis: dict[str, Any] | None) -> list[str]:
     if analysis is None:
         return []
     status = analysis["status"]
     if status == "done":
-        return ["outcome:", *(f"  {k}: {v}" for k, v in (analysis["outcome"] or {}).items())]
+        lines = ["outcome:", *(f"  {k}: {v}" for k, v in (analysis["outcome"] or {}).items())]
+        return lines + _follow_up_lines(analysis.get("follow_ups") or [])
     if status == "failed":
         why = analysis["problems"] or [analysis["last_error"] or "unknown"]
         return ["outcome: failed, not guessed", *(f"  {p}" for p in why)]

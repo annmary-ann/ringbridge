@@ -316,6 +316,9 @@ class OutboxEvent(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     last_error: Mapped[str | None] = mapped_column(Text)
+    # What the destination answered: a webhook's HTTP status, a connector's result (for a
+    # message, the provider's id and status).
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created_at()
 
@@ -348,6 +351,11 @@ class PostCallRun(Base):
     last_error: Mapped[str | None] = mapped_column(Text)
     outcome: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     problems: Mapped[list[str]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
+    # What each post_call.follow_ups rule did: queued (with its outbox idem_key), skipped and
+    # why, not matched, or not supported yet.
+    follow_ups: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, server_default=text("'[]'::jsonb")
+    )
     model: Mapped[str | None] = mapped_column(String(200))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created_at()

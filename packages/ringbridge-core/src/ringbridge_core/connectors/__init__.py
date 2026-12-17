@@ -24,6 +24,7 @@ from ringbridge_core.connectors.protocols import (
 from ringbridge_core.connectors.registry import (
     ENTRY_POINT_GROUP,
     PROTOCOLS,
+    ChannelRouter,
     ConnectorContext,
     ConnectorFactory,
     Registry,
@@ -59,6 +60,7 @@ __all__ = [
     "CalendarProvider",
     "CallNote",
     "Channel",
+    "ChannelRouter",
     "ConfigError",
     "ConflictError",
     "ConnectorContext",

@@ -5,7 +5,7 @@ import pytest
 import yaml
 
 from ringbridge_core.spec import AgentSpec, json_schema, json_schema_text, load_file, load_text
-from ringbridge_core.spec.semantic import _identifiers
+from ringbridge_core.spec.expressions import names as condition_names
 
 REPO = Path(__file__).resolve().parents[3]
 EXAMPLES = sorted((REPO / "examples").glob("*/agent.yaml"))
@@ -70,7 +70,7 @@ def test_unreadable_file_is_an_error(tmp_path: Path) -> None:
     ],
 )
 def test_condition_identifiers_ignore_keywords_and_strings(expr: str, names: list[str]) -> None:
-    assert _identifiers(expr) == names
+    assert condition_names(expr) == names
 
 
 def test_issue_paths_are_readable() -> None:

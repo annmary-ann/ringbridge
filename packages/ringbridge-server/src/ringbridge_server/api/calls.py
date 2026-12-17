@@ -33,6 +33,7 @@ from ringbridge_server.models import (
     Agent,
     AgentVersion,
     Call,
+    OutboxEvent,
     PhoneNumber,
     PostCallRun,
     SipTrunk,
@@ -465,6 +466,11 @@ class AnalysisOut(BaseModel):
     attempts: int
     model: str | None
     completed_at: datetime | None
+    follow_ups: list[dict[str, Any]] = Field(
+        description="What each post_call.follow_ups rule did: queued (with `delivery`, the "
+        "outbox row's status, attempts, last_error and the provider's result), skipped and "
+        "why, not_matched, or not_supported"
+    )
 
 
 @public.get("/{call_id}/analysis", responses={404: {"description": "Not found"}})
@@ -476,7 +482,24 @@ async def get_analysis(
     run = await session.get(PostCallRun, call_id)
     if run is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no post-call run for this call yet")
-    return AnalysisOut.model_validate(run)
+    out = AnalysisOut.model_validate(run)
+    keys = [f["idem_key"] for f in out.follow_ups if f.get("idem_key")]
+    if keys:
+        rows = await session.scalars(
+            select(OutboxEvent).where(
+                OutboxEvent.project_id == project_id, OutboxEvent.idem_key.in_(keys)
+            )
+        )
+        by_key = {r.idem_key: r for r in rows}
+        for f in out.follow_ups:
+            if (row := by_key.get(f.get("idem_key", ""))) is not None:
+                f["delivery"] = {
+                    "status": row.status,
+                    "attempts": row.attempts,
+                    "last_error": row.last_error,
+                    "result": row.result,
+                }
+    return out
 
 
 @public.get("/{call_id}/events", responses={404: {"description": "Not found"}})

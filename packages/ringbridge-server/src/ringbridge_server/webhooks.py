@@ -201,7 +201,7 @@ async def enqueue_call_analyzed(
 # ------------------------------------------------------------------ delivery
 
 
-async def deliver(row: Claimed, ctx: Context) -> None:
+async def deliver(row: Claimed, ctx: Context) -> dict[str, Any]:
     """POST one webhook, signed. Retried by the outbox on a network error or a non-2xx reply;
     a destination the egress guard refuses is dead-lettered, since retrying can't help."""
     if row.url is None or row.signing_secret is None:  # pragma: no cover - a CHECK prevents it
@@ -227,3 +227,4 @@ async def deliver(row: Claimed, ctx: Context) -> None:
         raise DeliveryError(f"{type(e).__name__}: {e}", retry=True) from e
     if not 200 <= response.status_code < 300:
         raise DeliveryError(f"HTTP {response.status_code}", retry=True)
+    return {"status_code": response.status_code}

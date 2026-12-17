@@ -98,5 +98,6 @@ below `--min` (0.95). Write a set like it for your own agent before trusting its
 
 ## Not yet
 
-- Follow-ups (`post_call.follow_ups`) are validated in the spec but not run yet.
+- Follow-ups (`post_call.follow_ups`) are planned in the same transaction as the outcome and
+  sent through the outbox: [messaging.md](messaging.md).
 - Recordings are uploaded by LiveKit egress, with retention (#27).

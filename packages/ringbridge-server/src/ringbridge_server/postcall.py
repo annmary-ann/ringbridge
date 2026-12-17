@@ -10,8 +10,9 @@ still stands, so a run that outlived its lease can't store a second answer.
 
 Extraction itself is in `extraction.py`: the agent's own LLM, the spec's `post_call.extract`
 fields, validation and one repair. A wrong answer is stored as `failed` with its problems, not
-as an outcome. Follow-ups (`post_call.follow_ups`) and the recording upload come later
-(#27 for recordings).
+as an outcome. A `done` run also plans the agent's `post_call.follow_ups` (`followups.py`) and
+writes their messages to the outbox in that same transaction. The recording upload comes with
+#27.
 """
 
 from __future__ import annotations
@@ -20,8 +21,8 @@ import asyncio
 import logging
 import os
 import uuid
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -29,8 +30,10 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ringbridge_core.connectors import Channel, Registry
+from ringbridge_core.connectors.registry import ConnectorContext
 from ringbridge_core.spec import AgentSpec
-from ringbridge_server import extraction, webhooks
+from ringbridge_server import extraction, followups, outbox, webhooks
 from ringbridge_server.extraction import ChatLLM, ExtractionError
 from ringbridge_server.models import AgentVersion, Call, CallEvent, PostCallRun
 from ringbridge_server.outbox import backoff_s
@@ -44,6 +47,8 @@ DEFAULT_BACKOFF_BASE_S = 60.0
 LEASE_MARGIN_S = 60.0
 
 LLMFactory = Callable[[AgentSpec], ChatLLM]
+# What the agent's messaging connector can send on, or why there is none.
+ChannelsOf = Callable[[AgentSpec], Awaitable[tuple[frozenset[Channel], str | None]]]
 
 
 @dataclass
@@ -53,10 +58,28 @@ class RunReport:
     skipped: int = 0
     retried: int = 0
     lost_claim: int = 0
+    queued: int = 0  # follow-up messages written to the outbox
 
 
 def default_llm(spec: AgentSpec) -> ChatLLM:
     return extraction.llm_for(spec, os.environ)
+
+
+async def messaging_channels(spec: AgentSpec) -> tuple[frozenset[Channel], str | None]:
+    """Build the agent's messaging connector to ask what it sends on, then close it."""
+    block = spec.spec.connectors.messaging
+    if block is None:
+        return frozenset(), "the agent has no messaging connector"
+    try:
+        provider: Any = Registry.discover().build(
+            "messaging", block, ConnectorContext.for_spec(spec, os.environ)
+        )
+    except Exception as e:  # missing env var, bad options: say so on the follow-up
+        return frozenset(), f"the messaging connector can't be built: {e}"
+    try:
+        return frozenset(provider.channels), None
+    finally:
+        await provider.aclose()
 
 
 async def schedule(
@@ -137,10 +160,16 @@ class _Result:
     problems: list[str] | None = None
     error: str | None = None
     model: str | None = None
+    follow_ups: list[followups.Planned] = field(default_factory=list)
+    agent_version_id: uuid.UUID | None = None
 
 
 async def _work(
-    maker: async_sessionmaker[AsyncSession], claim: _Claim, llm_for: LLMFactory, timeout_s: float
+    maker: async_sessionmaker[AsyncSession],
+    claim: _Claim,
+    llm_for: LLMFactory,
+    timeout_s: float,
+    channels_of: ChannelsOf,
 ) -> _Result:
     async with maker() as session:
         call = await session.get(Call, claim.call_id)
@@ -178,7 +207,19 @@ async def _work(
         return _Result("retry", error=f"extraction took over {timeout_s:g} s")
     if result.outcome is None:
         return _Result("failed", problems=result.problems, model=result.model, error="invalid")
-    return _Result("done", outcome=result.outcome, model=result.model)
+    planned: list[followups.Planned] = []
+    if spec.spec.post_call.follow_ups:
+        channels, unavailable = await channels_of(spec)
+        planned = followups.plan(
+            spec, call, result.outcome, events, channels=channels, unavailable=unavailable
+        )
+    return _Result(
+        "done",
+        outcome=result.outcome,
+        model=result.model,
+        follow_ups=planned,
+        agent_version_id=version.id,
+    )
 
 
 async def _settle(
@@ -206,9 +247,24 @@ async def _settle(
         row.completed_at = now
         if row.status == "done":
             row.outcome, row.problems = result.outcome, []
+            row.follow_ups = [p.record for p in result.follow_ups]
             call = await session.get(Call, row.call_id)
             if call is not None and result.outcome is not None:
                 await webhooks.enqueue_call_analyzed(session, call, result.outcome, occurred_at=now)
+            for p in result.follow_ups:
+                if p.message is None or p.idem_key is None or result.agent_version_id is None:
+                    continue
+                await outbox.enqueue_connector_call(
+                    session,
+                    project_id=row.project_id,
+                    agent_version_id=result.agent_version_id,
+                    kind="messaging",
+                    op="send",
+                    args={"message": p.message.model_dump(mode="json")},
+                    idem_key=p.idem_key,
+                    call_id=row.call_id,
+                )
+                report.queued += 1
             report.done += 1
         elif row.status == "failed":
             row.problems = result.problems or []
@@ -229,6 +285,7 @@ async def run_due(
     maker: async_sessionmaker[AsyncSession],
     *,
     llm_for: LLMFactory = default_llm,
+    channels_of: ChannelsOf = messaging_channels,
     now: datetime | None = None,
     timeout_s: float = DEFAULT_TIMEOUT_S,
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
@@ -246,7 +303,7 @@ async def run_due(
         if claim is None:
             break
         try:
-            result = await _work(maker, claim, llm_for, timeout_s)
+            result = await _work(maker, claim, llm_for, timeout_s, channels_of)
         except Exception as e:  # a bug or bad data: retry, and say so
             log.exception("post-call run raised", extra={"call_id": str(claim.call_id)})
             result = _Result("retry", error=f"{type(e).__name__}: {e}")

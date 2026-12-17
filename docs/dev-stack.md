@@ -21,6 +21,7 @@ On Windows with Smart App Control, use `uv run python -m poethepoet <task>` (see
 | `redis` | redis 8.6 | 6385 | LiveKit routing and the LiveKit SIP message bus |
 | `postgres` | postgres 16 | 5435 | Control-plane state |
 | `s3` | SeaweedFS 4.54 | 8333 | Recordings (any S3-compatible store works; ADR-0015) |
+| `mailpit` | Mailpit 1.35 | 1025 (SMTP), 8025 (UI) | Catches the email the `smtp` connector sends; nothing leaves the machine ([messaging](messaging.md)) |
 | `jaeger` | Jaeger 2.23 | 16688 (UI), 4321 (OTLP gRPC), 4322 (OTLP HTTP) | Traces |
 | `sip` *(profile `sip`)* | livekit/sip v1.25 | 5060 udp+tcp, 10000–10100/udp | SIP calls: a softphone in development, your own trunk later |
 | `ollama` *(profile `local`)* | ollama 0.13.5 | 11436 | Free local LLM ([providers](providers.md)) |
@@ -30,7 +31,7 @@ The ports avoid other common local stacks (Postgres 5432–5434, Jaeger 16686–
 
 Dev credentials: LiveKit `devkey` / `devsecret-devsecret-devsecret-devsecret`, Postgres `ringbridge` / `ringbridge`, S3 `ringbridge` / `ringbridge-dev-only`. They are development-only and appear in `.env.example`.
 
-Jaeger UI: http://localhost:16688
+Jaeger UI: http://localhost:16688 · Mailpit (caught email): http://localhost:8025
 
 ## Phone calls in development
 

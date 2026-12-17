@@ -25,7 +25,8 @@ pytestmark = [pytest.mark.anyio, pytest.mark.integration]
 
 Seeded = random.Random  # an alias keeps S311 quiet: test jitter, not secrets
 
-T0 = datetime(2026, 12, 16, 10, 0, tzinfo=UTC)
+# Rows are due from the real time they are written, so the dispatcher's clock runs ahead of it.
+T0 = datetime.now(UTC).replace(microsecond=0) + timedelta(days=1)
 VERSION = uuid.UUID("00000000-0000-0000-0000-0000000000aa")
 TIMEOUT_S = 5.0
 LEASE = timedelta(seconds=TIMEOUT_S + LEASE_MARGIN_S)
@@ -120,7 +121,7 @@ async def test_a_dispatcher_killed_mid_send_neither_loses_nor_repeats_the_effect
     messenger = Messenger()
     messenger.block = asyncio.Event()
     run = asyncio.create_task(_dispatch(maker, messenger))
-    await messenger.sent_one.wait()
+    await asyncio.wait_for(messenger.sent_one.wait(), 10)  # fail, don't hang
     run.cancel()  # the process dies here
     with pytest.raises(asyncio.CancelledError):
         await run

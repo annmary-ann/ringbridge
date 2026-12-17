@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 from jsonschema import Draft202012Validator
 
-from ringbridge_core.connectors.errors import ConfigError
+from ringbridge_core.connectors.errors import ConfigError, InvalidRequestError
 from ringbridge_core.connectors.hours import OpeningHours
 from ringbridge_core.connectors.protocols import (
     AnyProvider,
@@ -27,9 +27,12 @@ from ringbridge_core.connectors.protocols import (
     CRMProvider,
     MessagingProvider,
 )
-from ringbridge_core.connectors.types import KINDS, Kind
+from ringbridge_core.connectors.types import KINDS, Channel, Kind, Message, SendResult
 from ringbridge_core.spec.issues import Issue
 from ringbridge_core.spec.models import AgentSpec, ConnectorRef
+
+# A spec block: one connector, or (messaging only) one per channel.
+Block = ConnectorRef | Mapping[Channel, ConnectorRef]
 
 ENTRY_POINT_GROUP = "ringbridge.connectors"
 ID_PATTERN = re.compile(r"^[a-z][a-z0-9-]{1,40}$")
@@ -144,16 +147,23 @@ class Registry:
                 f"no connector '{connector_id}' is installed (installed: {installed})"
             ) from None
 
-    def problems(self, kind: Kind, ref: ConnectorRef) -> list[str]:
+    def problems(self, kind: Kind, ref: Block) -> list[str]:
+        if not isinstance(ref, ConnectorRef):
+            if kind != "messaging":
+                return [f"only messaging can name a connector per channel, not {kind}"]
+            return [f"{ch}: {p}" for ch, r in ref.items() for p in self.problems(kind, r)]
         try:
             return self.get(ref.provider).problems(kind, ref)
         except ConfigError as e:
             return [str(e)]
 
-    def build(self, kind: Kind, ref: ConnectorRef, ctx: ConnectorContext) -> AnyProvider:
+    def build(self, kind: Kind, ref: Block, ctx: ConnectorContext) -> AnyProvider:
         """The provider for one spec block, checked against its protocol."""
         if problems := self.problems(kind, ref):
             raise ConfigError(f"connectors.{kind}: " + "; ".join(problems))
+        if not isinstance(ref, ConnectorRef):
+            routes: dict[Channel, Any] = {ch: self.build(kind, r, ctx) for ch, r in ref.items()}
+            return ChannelRouter(routes)
         provider = self.get(ref.provider).create(kind, ref, ctx)
         if not isinstance(provider, PROTOCOLS[kind]):
             raise ConfigError(
@@ -171,3 +181,28 @@ class Registry:
                 path = ("spec", "connectors", kind)
                 issues.extend(Issue("error", path, msg) for msg in self.problems(kind, ref))
         return issues
+
+
+class ChannelRouter:
+    """Messaging with one connector per channel, e.g. email by SMTP and SMS by an HTTP API.
+
+    A channel is offered only when its connector sends on it. Several channels may share one
+    connector block; each gets its own instance.
+    """
+
+    def __init__(self, routes: Mapping[Channel, MessagingProvider]) -> None:
+        self._routes = dict(routes)
+
+    @property
+    def channels(self) -> frozenset[Channel]:
+        return frozenset(ch for ch, p in self._routes.items() if ch in p.channels)
+
+    async def send(self, message: Message, *, idem_key: str) -> SendResult:
+        if message.channel not in self.channels:
+            can = ", ".join(sorted(self.channels)) or "nothing"
+            raise InvalidRequestError(f"can't send by {message.channel}; can send by {can}")
+        return await self._routes[message.channel].send(message, idem_key=idem_key)
+
+    async def aclose(self) -> None:
+        for provider in self._routes.values():
+            await provider.aclose()

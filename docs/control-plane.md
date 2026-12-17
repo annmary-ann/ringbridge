@@ -208,7 +208,9 @@ when something crashes, never done twice when something retries.
   destination, `InvalidRequestError`, `AuthError`) is dead-lettered at once, as is a row out of
   attempts. `GET /v1/outbox?status=dead` or `ringbridge outbox list --dead` shows them, with
   `last_error`; `POST /v1/outbox/replay` or `ringbridge outbox replay [IDS...]` sends them again.
-  Payloads aren't returned by the API: they can hold contact details and message bodies.
+  Payloads aren't returned by the API: they can hold contact details and message bodies. A
+  delivered row keeps `result`, what the destination answered: a webhook's HTTP status, or a
+  message's provider id and status.
 
 The tests include the chaos cases: the dispatcher killed after the provider acted, the provider
 dropping the connection after acting, a dispatcher outliving its lease, and two dispatchers at

@@ -237,10 +237,17 @@ class OutcomeField(Strict):
         return self
 
 
+MessageChannel = Literal["sms", "whatsapp", "email"]
+
+
 class SendAction(Strict):
-    channel: Literal["sms", "whatsapp", "email"]
-    template: Slug
-    fallback: Literal["sms", "whatsapp", "email"] | None = None
+    channel: MessageChannel
+    template: Slug = Field(description="A key of spec.templates.")
+    fallback: MessageChannel | None = Field(
+        None,
+        description="Used instead when the channel can't be: the messaging connector doesn't "
+        "send on it, the template has no text for it, or there is no address for the caller.",
+    )
 
 
 class ScheduleCall(Strict):
@@ -284,7 +291,25 @@ class ConnectorRef(Strict):
 class Connectors(Strict):
     calendar: ConnectorRef | None = Field(None, description="Backs the calendar.* tools.")
     crm: ConnectorRef | None = Field(None, description="Backs crm.* tools and call logging.")
-    messaging: ConnectorRef | None = Field(None, description="Backs message.send.")
+    messaging: ConnectorRef | dict[MessageChannel, ConnectorRef] | None = Field(
+        None,
+        description="Backs message.send and follow-up messages: one connector, or one per "
+        "channel, e.g. `{ email: { provider: smtp }, sms: { provider: http } }`.",
+    )
+
+
+# ---------------------------------------------------------------- message templates
+
+
+class TemplateText(Strict):
+    """One channel's text. `{variable}` placeholders are filled from the call."""
+
+    subject: NonEmpty | None = Field(None, description="Email only, and required for email.")
+    body: NonEmpty
+
+
+# A template: text per locale, then per channel. A plain string is a body with no subject.
+Template = dict[Locale, dict[MessageChannel, NonEmpty | TemplateText]]
 
 
 # ---------------------------------------------------------------- root
@@ -298,6 +323,9 @@ class AgentBody(Strict):
     business: Business
     graph: Graph
     connectors: Connectors = Field(default_factory=Connectors)
+    templates: dict[Slug, Template] = Field(
+        default_factory=dict, description="Messages for follow-ups, by name, locale and channel."
+    )
     post_call: PostCall = Field(default_factory=PostCall)
 
 
