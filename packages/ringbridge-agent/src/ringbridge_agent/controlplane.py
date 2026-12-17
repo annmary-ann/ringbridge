@@ -28,6 +28,7 @@ class Route:
     reason: str | None
     agent: RoutedAgent | None
     caller_number: str | None
+    transfer: dict[str, Any] | None = None  # outbound_trunk_id, from_number
 
     @classmethod
     def from_json(cls, body: dict[str, Any]) -> Route:
@@ -38,6 +39,7 @@ class Route:
             reason=body.get("reason"),
             agent=RoutedAgent(**agent) if agent else None,
             caller_number=(body.get("caller") or {}).get("number"),
+            transfer=body.get("transfer"),
         )
 
 

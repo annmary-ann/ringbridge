@@ -887,6 +887,16 @@
           "title": "Fallback",
           "type": "string"
         },
+        "hours": {
+          "default": "business",
+          "description": "business: outside spec.business.hours, don't dial; go to the fallback. always: dial whenever asked.",
+          "enum": [
+            "business",
+            "always"
+          ],
+          "title": "Hours",
+          "type": "string"
+        },
         "mode": {
           "default": "warm",
           "enum": [

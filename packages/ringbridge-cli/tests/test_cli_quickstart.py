@@ -243,3 +243,26 @@ def test_a_call_without_a_recording_says_so(server: TestClient) -> None:
     out = run(cli.app, ["calls", "recording", r.json()["id"]])
     assert out.exit_code != 0
     assert "this call has no recording" in out.output
+
+
+def test_callbacks_are_listed_and_closed(server: TestClient) -> None:
+    worker = {"authorization": f"Bearer {worker_auth.issue(WORKER_SECRET, 60).token}"}
+    r = server.post(
+        "/internal/calls",
+        json={"direction": "inbound", "livekit_room": "cli-cb", "from_number": "+919866667777"},
+        headers=worker,
+    )
+    call_id = r.json()["id"]
+    events = [
+        {"event_id": "h", "seq": 0, "occurred_at": "2027-01-04T09:30:00Z", "type": "handoff",
+         "mode": "warm", "to": "+15555550100", "outcome": "no_answer"},
+        {"event_id": "m", "seq": 1, "occurred_at": "2027-01-04T09:31:00Z", "type": "message.taken",
+         "name": "Lakshmi", "message": "About my bill"},
+    ]  # fmt: skip
+    r = server.post(f"/internal/calls/{call_id}/events", json={"events": events}, headers=worker)
+    assert r.status_code == 200, r.text
+    listed = ok("callbacks", "list")
+    assert "Lakshmi +919866667777  no_answer: About my bill" in listed
+    assert f"callback {call_id[:8]} done" in ok("callbacks", "done", call_id[:8])
+    assert "no open callbacks" in ok("callbacks", "list")
+    assert "[done]" in ok("callbacks", "list", "--all")

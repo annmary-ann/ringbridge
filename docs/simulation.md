@@ -56,6 +56,7 @@ spec:
   seeds: 3                     # or a list: [1, 7, 42]
   turn_limit: 20               # stop the call after this many caller turns
   pass_rate: 1.0               # share of seeds that must pass
+  staff: connected             # how a transfer goes: connected, no_answer, declined or failed
   expect:
     - tool_called:
         name: calendar.book
@@ -83,7 +84,7 @@ LLM's opinion.
 | `disclosure_spoken: BOOL` | The agent's first turn was the spec's disclosure greeting |
 | `max_turns: N` | The call ended (caller hung up or agent ended it) within N caller turns |
 | `reached: NODE` | The conversation visited this graph node |
-| `ended: REASON` | The call ended for this reason, e.g. `opt_out` or `handoff_requested` |
+| `ended: REASON` | The call ended for this reason, e.g. `opt_out`, `transferred` or `message_taken` |
 | `said: REGEX` / `not_said: REGEX` | Some / no agent turn matches (case-insensitive) |
 
 A run that errors (a model timing out, say) fails with a single `completed` check carrying the

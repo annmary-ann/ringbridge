@@ -23,11 +23,13 @@ from opentelemetry import trace
 from ringbridge_agent import call, telemetry
 from ringbridge_agent.controlplane import ControlPlane
 from ringbridge_agent.graph.engine import Moved
+from ringbridge_agent.graph.handoff import Result
 from ringbridge_agent.graph.runtime import GraphRuntime
 from ringbridge_agent.graph.tools import ConnectorBackend
 from ringbridge_agent.pipeline import build_session, warm_up
 from ringbridge_agent.providers import Registry
 from ringbridge_agent.reporting import EventReporter
+from ringbridge_agent.transfer import LiveKitHandoff, TransferTrunk
 
 log = logging.getLogger("ringbridge.agent")
 
@@ -160,14 +162,28 @@ async def _handle(
         decision.spec, call_id=route.call_id, caller=caller_number, env=env
     )
 
+    trunk = route.transfer
+    transfers = LiveKitHandoff(
+        ctx,
+        session,
+        caller,
+        TransferTrunk(trunk["outbound_trunk_id"], trunk.get("from_number")) if trunk else None,
+    )
+
     def end(reason: str, status: Any = "completed") -> None:
         if events.call_ended(reason, status):
             runtime.silence.stop()
             tr.end(reason, failed=status == "failed")
-            ending.append(asyncio.create_task(_finish(ctx, events, cp, session, tools)))
+            # After a warm transfer the caller and the person go on talking: leave, don't hang up.
+            hang_up = not transfers.bridged
+            ending.append(
+                asyncio.create_task(_finish(ctx, events, cp, session, tools, hang_up=hang_up))
+            )
 
     hooks = WorkerHooks(events, end, lambda: runtime, meters, agent_name)
-    runtime = GraphRuntime(decision.spec, tools=tools, hooks=hooks, caller=tools.caller)
+    runtime = GraphRuntime(
+        decision.spec, tools=tools, hooks=hooks, caller=tools.caller, transfers=transfers
+    )
     runtime.attach(session)
 
     async def apologise_and_end() -> None:
@@ -212,6 +228,7 @@ async def _handle(
         # Report the end the moment the caller leaves: the job's shutdown hook is not
         # guaranteed to run to completion when the room is torn down (telephony spike, #5).
         if p.identity == caller.identity:
+            runtime.keep_unsaved_message()
             end("caller_hangup")
 
     async def _on_shutdown() -> None:
@@ -309,6 +326,18 @@ class WorkerHooks:
             "ringbridge.guardrail", {"guardrail": kind, "tool": tool}
         )
 
+    def handoff(self, mode: str, to: str, result: Result, brief: str | None) -> None:
+        log.info(
+            "handoff", extra={"mode": mode, "outcome": result.outcome, "detail": result.detail}
+        )
+        trace.get_current_span().add_event(
+            "ringbridge.handoff", {"mode": mode, "outcome": result.outcome}
+        )
+        self._events.handoff(mode, to, result.outcome, result.detail, brief)
+
+    def message_taken(self, name: str | None, callback_number: str | None, message: str) -> None:
+        self._events.message_taken(name, callback_number, message)
+
     def intent(self, intent: str, said: str, action: str) -> None:
         # The words stay out of the trace, like other call content; the log has them.
         log.info("caller intent", extra={"intent": intent, "said": said, "action": action})
@@ -323,15 +352,20 @@ async def _finish(
     cp: ControlPlane,
     session: Any = None,
     tools: ConnectorBackend | None = None,
+    *,
+    hang_up: bool = True,
 ) -> None:
-    """Send what is left, then hang up."""
+    """Send what is left, then hang up (or only leave, after a warm transfer)."""
     if session is not None:
         await asyncio.gather(session.aclose(), return_exceptions=True)
     if tools is not None:
         await tools.aclose()
     await events.aclose()
     await cp.aclose()
-    await _hang_up(ctx)
+    if hang_up:
+        await _hang_up(ctx)
+    else:
+        ctx.shutdown("transferred")
     # LiveKit's session spans end only when the session closes, after the call span; send them
     # before the job process exits, or the trace loses its session and activity spans.
     await asyncio.to_thread(telemetry.flush)

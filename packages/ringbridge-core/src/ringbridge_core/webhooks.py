@@ -23,7 +23,9 @@ from typing import Any, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-WebhookEventType = Literal["call.started", "call.ended", "call.analyzed", "booking.created"]
+WebhookEventType = Literal[
+    "call.started", "call.ended", "call.analyzed", "booking.created", "callback.requested"
+]
 
 #: Every event type a webhook endpoint may subscribe to.
 WEBHOOK_EVENT_TYPES: tuple[str, ...] = (
@@ -31,6 +33,7 @@ WEBHOOK_EVENT_TYPES: tuple[str, ...] = (
     "call.ended",
     "call.analyzed",
     "booking.created",
+    "callback.requested",
 )
 
 SIGNATURE_HEADER = "ringbridge-signature"

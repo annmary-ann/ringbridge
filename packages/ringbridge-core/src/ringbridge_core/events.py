@@ -17,6 +17,10 @@ MAX_BATCH = 500
 
 Speaker = Literal["caller", "agent"]
 EndStatus = Literal["completed", "no_answer", "busy", "failed", "canceled"]
+HandoffOutcome = Literal["connected", "no_answer", "declined", "failed", "after_hours"]
+#: LiveKit identity prefix of the person's leg in a warm transfer, so the control plane can
+#: tell it from the caller's when LiveKit reports a participant leaving.
+STAFF_PREFIX = "ringbridge-staff-"
 
 
 class _Event(BaseModel):
@@ -83,6 +87,29 @@ class Metric(_Event):
     turn_seq: int | None = Field(default=None, ge=0, description="The turn this measures")
 
 
+class Handoff(_Event):
+    """The agent tried to hand the call to a person (#26): whether someone took it, and if not,
+    why. Anything but `connected` asks the business to call the caller back."""
+
+    type: Literal["handoff"] = "handoff"
+    mode: Literal["warm", "cold"]
+    to: str = Field(max_length=64, description="The number dialled")
+    outcome: HandoffOutcome
+    detail: str | None = Field(default=None, max_length=500)
+    brief: str | None = Field(
+        default=None, max_length=2000, description="Warm: what the person was told first"
+    )
+
+
+class MessageTaken(_Event):
+    """The caller left a message for a call back, after a handoff that didn't connect."""
+
+    type: Literal["message.taken"] = "message.taken"
+    name: str | None = Field(default=None, max_length=200)
+    callback_number: str | None = Field(default=None, max_length=32)
+    message: str = Field(max_length=2000)
+
+
 class CallEnded(_Event):
     type: Literal["call.ended"] = "call.ended"
     status: EndStatus = "completed"
@@ -90,7 +117,15 @@ class CallEnded(_Event):
 
 
 CallEvent = Annotated[
-    CallStarted | Turn | ToolCall | ToolResult | Transition | Metric | CallEnded,
+    CallStarted
+    | Turn
+    | ToolCall
+    | ToolResult
+    | Transition
+    | Metric
+    | Handoff
+    | MessageTaken
+    | CallEnded,
     Field(discriminator="type"),
 ]
 

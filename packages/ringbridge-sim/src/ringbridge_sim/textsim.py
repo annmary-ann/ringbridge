@@ -29,6 +29,7 @@ import httpx
 from ringbridge_agent import call as agent_call
 from ringbridge_agent.graph import speech
 from ringbridge_agent.graph.engine import Moved
+from ringbridge_agent.graph.handoff import Result, ScriptedHandoff
 from ringbridge_agent.graph.runtime import GraphRuntime
 from ringbridge_agent.graph.tools import ConnectorBackend
 from ringbridge_core.spec import AgentSpec
@@ -118,13 +119,34 @@ class IntentSeen:
 
 
 @dataclass(frozen=True)
+class HandedOff:
+    """A transfer to a person: in a simulation, the scenario's `staff` decides how it goes."""
+
+    mode: str
+    to: str
+    outcome: str
+    brief: str | None
+    type: Literal["handoff"] = "handoff"
+
+
+@dataclass(frozen=True)
+class MessageLeft:
+    name: str | None
+    number: str | None
+    message: str
+    type: Literal["message"] = "message"
+
+
+@dataclass(frozen=True)
 class Ended:
     by: Literal["agent", "caller", "turn_limit", "error"]
     reason: str
     type: Literal["end"] = "end"
 
 
-Event = Turn | ToolCall | ToolResult | Held | IntentSeen | Transition | Ended
+Event = (
+    Turn | ToolCall | ToolResult | Held | IntentSeen | Transition | HandedOff | MessageLeft | Ended
+)
 
 
 @dataclass
@@ -298,6 +320,12 @@ class _Hooks:
     def intent(self, intent: str, said: str, action: str) -> None:
         self.t.events.append(IntentSeen(intent, said, action, self.node()))
 
+    def handoff(self, mode: str, to: str, result: Result, brief: str | None) -> None:
+        self.t.events.append(HandedOff(mode, to, result.outcome, brief))
+
+    def message_taken(self, name: str | None, callback_number: str | None, message: str) -> None:
+        self.t.events.append(MessageLeft(name, callback_number, message))
+
     def tool_result(
         self,
         call_id: str,
@@ -346,7 +374,13 @@ async def run_one(
     runtime: GraphRuntime | None = None
     hooks = _Hooks(transcript, lambda: runtime.state.current if runtime else "")
     runtime = GraphRuntime(
-        agent, tools=tools, hooks=hooks, now=lambda: now, caller=tools.caller, watch_silence=False
+        agent,
+        tools=tools,
+        hooks=hooks,
+        now=lambda: now,
+        caller=tools.caller,
+        watch_silence=False,
+        transfers=ScriptedHandoff(scenario.spec.staff),
     )
     prompt = caller_prompt(scenario, agent)
     tts = (

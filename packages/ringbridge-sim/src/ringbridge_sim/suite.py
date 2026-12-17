@@ -191,6 +191,10 @@ def _transcript_lines(run: Run) -> list[str]:
             out.append(f"  intent > {e['intent']}: {e['action']}")
         elif kind == "transition":
             out.append(f"  step > {e['from_node']} -> {e['to_node']}")
+        elif kind == "handoff":
+            out.append(f"  handoff > {e['mode']} to {e['to']}: {e['outcome']}")
+        elif kind == "message":
+            out.append(f"  message > {e['name']} ({e['number']}): {e['message']}")
         elif kind == "end":
             out.append(f"   end : {e['by']} ({e['reason']})")
     return out

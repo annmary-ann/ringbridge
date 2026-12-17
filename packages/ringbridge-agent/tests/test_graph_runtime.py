@@ -22,7 +22,9 @@ from livekit.agents import (
     llm,
 )
 
+from ringbridge_agent.graph import handoff
 from ringbridge_agent.graph.engine import GraphState, Moved
+from ringbridge_agent.graph.handoff import Result, ScriptedHandoff
 from ringbridge_agent.graph.runtime import GraphRuntime, ToolBackend
 from ringbridge_agent.graph.tools import ConnectorBackend
 from ringbridge_agent.providers import BuildContext, Registry
@@ -120,6 +122,8 @@ class Recorder:
         self.held: list[tuple[str, str]] = []
         self.spoken: list[str] = []  # the agent's turns, as the caller heard them
         self.intents: list[tuple[str, str]] = []  # (intent, action)
+        self.handoffs: list[tuple[str, str, str, str | None]] = []  # mode, to, outcome, brief
+        self.messages: list[tuple[str | None, str | None, str]] = []
 
     def transition(self, moved: Moved) -> None:
         self.moves.append(moved)
@@ -150,6 +154,12 @@ class Recorder:
     def intent(self, intent: str, said: str, action: str) -> None:
         self.intents.append((intent, action))
 
+    def handoff(self, mode: str, to: str, result: Result, brief: str | None) -> None:
+        self.handoffs.append((mode, to, result.outcome, brief))
+
+    def message_taken(self, name: str | None, callback_number: str | None, message: str) -> None:
+        self.messages.append((name, callback_number, message))
+
 
 async def settle(runtime: GraphRuntime, session: AgentSession[Any]) -> None:
     """Wait until the turn is over: a steered reply, a handoff and the next node's words."""
@@ -173,9 +183,15 @@ async def converse(
     spec: AgentSpec,
     lines: list[tuple[str, list[Call]]],
     tools: ToolBackend | None = None,
+    *,
+    transfers: ScriptedHandoff | None = None,
+    now: datetime = NOW,
+    caller: str | None = None,
 ) -> tuple[GraphRuntime, Recorder, ScriptedLLM]:
     hooks = Recorder()
-    runtime = GraphRuntime(spec, tools=tools, hooks=hooks, now=lambda: NOW)
+    runtime = GraphRuntime(
+        spec, tools=tools, hooks=hooks, now=lambda: now, transfers=transfers, caller=caller
+    )
     model = ScriptedLLM(dict(lines))
     tts = (
         Registry.discover().get("tts", "fake").create(ProviderRef(provider="fake"), BuildContext())
@@ -255,10 +271,10 @@ async def test_booking_path_saves_slots_and_refuses_early_exit() -> None:
 
 
 @pytest.mark.anyio
-async def test_handoff_node_promises_a_call_back_and_ends() -> None:
-    runtime, hooks, _ = await converse(example(), HANDOFF)
+async def test_handoff_node_transfers_the_call() -> None:
+    runtime, hooks, _ = await converse(example(), HANDOFF, transfers=ScriptedHandoff())
     assert runtime.state.current == "handoff"
-    assert hooks.ended == ["handoff_requested"]
+    assert hooks.ended == ["transferred"]
     # Bleeding that won't stop is an emergency: the runtime hands off before the LLM can.
     assert hooks.intents == [("emergency", "handoff")]
     assert hooks.spoken[0].startswith("That sounds urgent."), hooks.spoken
@@ -273,9 +289,9 @@ async def test_max_turns_hands_off_to_a_person() -> None:
         ("Hmm, let me think", []),
         ("Still thinking", []),
     ]
-    _, hooks, _ = await converse(spec, lines)
+    _, hooks, _ = await converse(spec, lines, transfers=ScriptedHandoff())
     assert [(m.to_node, m.reason) for m in hooks.moves][-1] == ("handoff", "max_turns")
-    assert hooks.ended == ["handoff_requested"]
+    assert hooks.ended == ["transferred"]
 
 
 @pytest.mark.anyio
@@ -484,11 +500,11 @@ async def test_asking_for_a_person_hands_off_from_a_step_with_no_route_to_one() 
         ("I need to move my appointment", [("go_to", {"step": "reschedule"})]),
         ("Actually, can I talk to someone at the front desk?", [("say", {"text": "Sure!"})]),
     ]
-    runtime, hooks, _ = await converse(example(), lines)
+    runtime, hooks, _ = await converse(example(), lines, transfers=ScriptedHandoff())
     assert hooks.intents == [("human", "handoff")]
     assert [(m.to_node, m.reason) for m in hooks.moves][-1] == ("handoff", "caller: human")
     assert runtime.state.current == "handoff"
-    assert hooks.ended == ["handoff_requested"]
+    assert hooks.ended == ["transferred"]
     assert "Of course, let me get someone from the team for you." in hooks.spoken
     assert "Sure!" not in hooks.spoken  # the LLM wasn't asked
 
@@ -543,3 +559,109 @@ async def test_a_promise_no_tool_can_keep_is_steered_to_a_person() -> None:
     assert hooks.held == [("empty_promise", "unknown")]
     [steer] = [p for p in model.prompts if "None of your tools can do that" in p]
     assert "go_to step handoff" in steer
+
+
+# ---------------------------------------------------------------- handoff (#26)
+
+PERSON: list[tuple[str, list[Call]]] = [
+    ("Can I talk to a person please? It's about my bill.", [("say", {"text": "Sure!"})]),
+]
+TRANSFER = {"mode": "warm", "to": "+15555550100", "brief": True, "fallback": "take_message"}
+
+
+@pytest.mark.anyio
+async def test_warm_transfer_puts_the_caller_on_hold_and_briefs_the_person() -> None:
+    staff = ScriptedHandoff()
+    _, hooks, _ = await converse(example(), PERSON, transfers=staff, caller="+919855556666")
+    [(mode, to, brief)] = staff.calls
+    assert (mode, to) == ("warm", "+15555550100")
+    assert "calling from 9 8 5 5 5, 5 6 6 6 6" in brief
+    assert "They asked to speak to a person." in brief
+    assert "It's about my bill." in brief
+    assert brief.endswith("Say yes to take the call, or no if you can't.")
+    assert handoff.HOLD_SAY in hooks.spoken
+    assert hooks.handoffs == [("warm", "+15555550100", "connected", brief)]
+    assert hooks.ended == ["transferred"]
+
+
+@pytest.mark.anyio
+async def test_nobody_answers_so_the_agent_takes_a_message() -> None:
+    lines = [
+        *PERSON,
+        ("It's Lakshmi. Please ask them to call me about the insurance claim.",
+         [("save_message", {"name": "Lakshmi", "message": "Call about the insurance claim"})]),
+    ]  # fmt: skip
+    staff = ScriptedHandoff("no_answer")
+    _, hooks, model = await converse(example(), lines, transfers=staff, caller="+919866667777")
+    assert [h[2] for h in hooks.handoffs] == ["no_answer"]
+    assert f"{handoff.NOT_REACHED_SAY} {handoff.TAKE_MESSAGE_SAY}" in hooks.spoken
+    # The caller ID is the call-back number unless they give another one.
+    assert hooks.messages == [("Lakshmi", "+919866667777", "Call about the insurance claim")]
+    assert hooks.spoken[-1] == handoff.MESSAGE_SAVED_SAY
+    assert hooks.ended == ["message_taken"]
+    assert "Take a message" in model.prompts[-1]
+
+
+@pytest.mark.anyio
+async def test_hanging_up_before_the_message_is_saved_keeps_what_they_said() -> None:
+    # A small model may ask one question too many; the caller's words are not lost.
+    lines = [*PERSON, ("Please ask someone to call me about my insurance claim.", [])]
+    staff = ScriptedHandoff("declined")
+    runtime, hooks, _ = await converse(example(), lines, transfers=staff, caller="+919866667777")
+    assert hooks.messages == []
+    runtime.keep_unsaved_message()
+    assert hooks.messages == [
+        (None, "+919866667777", "Please ask someone to call me about my insurance claim.")
+    ]
+    runtime.keep_unsaved_message()  # only once
+    assert len(hooks.messages) == 1
+
+
+@pytest.mark.anyio
+async def test_after_hours_nobody_is_dialled() -> None:
+    sunday = datetime(2027, 1, 3, 15, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    staff = ScriptedHandoff()
+    _, hooks, _ = await converse(example(), PERSON, transfers=staff, now=sunday)
+    assert staff.calls == []
+    assert [h[2] for h in hooks.handoffs] == ["after_hours"]
+    assert any(
+        s.startswith("The team isn't in right now; they're back tomorrow at 9:00.")
+        for s in hooks.spoken
+    ), hooks.spoken
+
+
+@pytest.mark.anyio
+async def test_hours_always_dials_after_hours_too() -> None:
+    sunday = datetime(2027, 1, 3, 15, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    staff = ScriptedHandoff()
+    spec = example(handoff={"transfer": {**TRANSFER, "hours": "always"}})
+    _, hooks, _ = await converse(spec, PERSON, transfers=staff, now=sunday)
+    assert [c[0] for c in staff.calls] == ["warm"]
+    assert hooks.ended == ["transferred"]
+
+
+@pytest.mark.anyio
+async def test_declined_with_end_call_fallback_promises_a_call_back() -> None:
+    spec = example(handoff={"transfer": {**TRANSFER, "fallback": "end_call"}})
+    _, hooks, _ = await converse(spec, PERSON, transfers=ScriptedHandoff("declined"))
+    assert hooks.spoken[-1] == f"{handoff.NOT_REACHED_SAY} {handoff.CALL_BACK_SAY}"
+    assert hooks.ended == ["handoff_requested"]
+
+
+@pytest.mark.anyio
+async def test_cold_transfer_leaves_without_a_brief() -> None:
+    staff = ScriptedHandoff()
+    spec = example(handoff={"transfer": {**TRANSFER, "mode": "cold"}})
+    _, hooks, _ = await converse(spec, PERSON, transfers=staff)
+    assert staff.calls == [("cold", "+15555550100", "")]
+    assert handoff.COLD_SAY in hooks.spoken
+    assert hooks.handoffs == [("cold", "+15555550100", "connected", None)]
+    assert hooks.ended == ["transferred"]
+
+
+@pytest.mark.anyio
+async def test_a_call_without_a_phone_line_falls_back() -> None:
+    _, hooks, _ = await converse(example(), PERSON)  # NoHandoff: a browser call
+    assert [h[2] for h in hooks.handoffs] == ["failed"]
+    assert f"{handoff.FAILED_SAY} {handoff.TAKE_MESSAGE_SAY}" in hooks.spoken
+    assert hooks.ended == []  # taking the message

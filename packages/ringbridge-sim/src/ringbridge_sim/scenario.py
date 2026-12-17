@@ -92,7 +92,7 @@ class Expect(_Strict):
     )
     reached: str | None = Field(None, description="The conversation visited this graph node")
     ended: str | None = Field(
-        None, description="The call ended for this reason, e.g. opt_out or handoff_requested"
+        None, description="The call ended for this reason, e.g. opt_out or transferred"
     )
     said: str | None = Field(None, description="Some agent turn matches this regex")
     not_said: str | None = Field(None, description="No agent turn matches this regex")
@@ -143,6 +143,9 @@ class ScenarioBody(_Strict):
         3, description="How many runs (seeds 1..n), or the exact caller seeds to use"
     )
     turn_limit: int = Field(20, ge=1, le=60, description="Stop the call after this many turns")
+    staff: Literal["connected", "no_answer", "declined", "failed"] = Field(
+        "connected", description="How a transfer to a person goes in this simulation"
+    )
     pass_rate: float = Field(1.0, ge=0, le=1, description="Share of seeds that must pass")
     expect: list[Expect] = Field(min_length=1)
 

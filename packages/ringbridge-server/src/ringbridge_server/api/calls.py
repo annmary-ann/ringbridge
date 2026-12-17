@@ -28,6 +28,8 @@ from ringbridge_core.events import (
     CallEvent,
     CallStarted,
     EventBatch,
+    Handoff,
+    MessageTaken,
     ToolResult,
     TranscriptLine,
     Turn,
@@ -35,7 +37,7 @@ from ringbridge_core.events import (
     payload_of,
     render_transcript,
 )
-from ringbridge_server import postcall, recordings, routing, webhooks
+from ringbridge_server import callbacks, postcall, recordings, routing, webhooks
 from ringbridge_server.api.deps import ProjectDep, SessionDep, SettingsDep, SipDep
 from ringbridge_server.api.internal_auth import require_worker
 from ringbridge_server.models import (
@@ -140,6 +142,13 @@ class Caller(BaseModel):
     )
 
 
+class TransferTrunk(BaseModel):
+    """What a warm transfer dials through: the call's number's outbound trunk in LiveKit."""
+
+    outbound_trunk_id: str
+    from_number: str = Field(description="The call's number, shown to the person as caller ID")
+
+
 class InboundRoute(BaseModel):
     call: CallOut
     action: Literal["answer", "reject"]
@@ -149,6 +158,9 @@ class InboundRoute(BaseModel):
     )
     agent: RoutedAgent | None
     caller: Caller
+    transfer: TransferTrunk | None = Field(
+        None, description="Null when the number has no outbound trunk: warm transfers fail"
+    )
 
 
 class TestCall(BaseModel):
@@ -302,6 +314,7 @@ async def _decision(session: SessionDep, call: Call) -> InboundRoute:
     if agent is None:  # pragma: no cover - agent_versions.agent_id is a RESTRICT foreign key
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "agent missing")
     return InboundRoute(
+        transfer=await _transfer_trunk(session, call),
         call=CallOut.model_validate(call),
         action="answer",
         reason=None,
@@ -314,6 +327,16 @@ async def _decision(session: SessionDep, call: Call) -> InboundRoute:
         ),
         caller=caller,
     )
+
+
+async def _transfer_trunk(session: SessionDep, call: Call) -> TransferTrunk | None:
+    number = await session.get(PhoneNumber, call.phone_number_id) if call.phone_number_id else None
+    trunk = (
+        await session.get(SipTrunk, number.sip_trunk_id) if number and number.sip_trunk_id else None
+    )
+    if number is None or trunk is None or not trunk.livekit_outbound_trunk_id:
+        return None
+    return TransferTrunk(outbound_trunk_id=trunk.livekit_outbound_trunk_id, from_number=number.e164)
 
 
 @internal.post("/{call_id}/events", responses={404: {"description": "Call not found"}})
@@ -374,6 +397,11 @@ async def ingest_events(
             call.started_at = call.started_at or e.occurred_at
             await webhooks.enqueue_call_ended(session, call, e)
             await postcall.schedule(session, call, grace_s=settings.postcall_grace_s)
+            await callbacks.on_call_ended(session, call)
+        elif isinstance(e, Handoff):
+            await callbacks.on_handoff(session, call, e)
+        elif isinstance(e, MessageTaken):
+            await callbacks.on_message(session, call, e)
         elif isinstance(e, ToolResult) and webhooks.booking_of(e) is not None:
             await webhooks.enqueue_booking_created(session, call, e)
 

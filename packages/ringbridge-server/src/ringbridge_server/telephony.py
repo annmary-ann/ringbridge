@@ -75,6 +75,10 @@ class SipControl(Protocol):
         """Delete one; already gone is not an error."""
         ...
 
+    async def hang_up(self, room: str) -> None:
+        """End the call in `room` for everyone still in it. Already gone is not an error."""
+        ...
+
     async def aclose(self) -> None: ...
 
 
@@ -293,6 +297,13 @@ class LiveKitSip:
             await self.remove_inbound(None, item.livekit_id)
         else:  # inbound and outbound trunks are deleted the same way
             await self.remove_inbound(item.livekit_id, None)
+
+    async def hang_up(self, room: str) -> None:
+        try:
+            await self._lk().room.delete_room(api.DeleteRoomRequest(room=room))
+        except api.TwirpError as e:
+            if e.code != "not_found":
+                raise
 
     async def aclose(self) -> None:
         if self._api is not None:

@@ -62,7 +62,7 @@ A node is either a **conversation** (`goal`) or a built-in **action** (`action: 
 | `guardrails` | `confirm_before: <tool>`: read back and get an explicit yes first. Enforced by the runtime ([agent worker](agent-worker.md#tools-in-a-call)) |
 | `transitions` | `{ to: <node>, when: <condition> }` |
 | `max_turns`, `silence_timeout_s` | Per-node limits |
-| `action: transfer` + `transfer` | `{ mode: warm\|cold, to: <E.164>, brief, fallback: take_message\|end_call, ring_timeout_s }` |
+| `action: transfer` + `transfer` | `{ mode: warm\|cold, to: <E.164>, brief, fallback: take_message\|end_call, ring_timeout_s, hours: business\|always }`: hand the call to a person, with a callback when nobody takes it ([handoff](handoff.md)) |
 
 Built-in tools: `calendar.availability`, `calendar.book`, `calendar.reschedule`, `calendar.cancel`, `crm.lookup_contact`, `message.send`, `call.transfer`, `call.end`. Custom HTTP and MCP tools come later (#30, #43).
 

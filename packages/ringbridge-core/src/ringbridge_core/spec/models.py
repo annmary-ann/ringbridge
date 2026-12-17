@@ -193,6 +193,11 @@ class TransferConfig(Strict):
     brief: bool = Field(True, description="Warm only: speak a short brief to the human first.")
     fallback: Literal["take_message", "end_call"] = "take_message"
     ring_timeout_s: int = Field(25, ge=5, le=120)
+    hours: Literal["business", "always"] = Field(
+        "business",
+        description="business: outside spec.business.hours, don't dial; go to the fallback. "
+        "always: dial whenever asked.",
+    )
 
 
 class Node(Strict):

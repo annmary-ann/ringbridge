@@ -16,6 +16,7 @@ from sqlalchemy import text
 from ringbridge_server import __version__, outbox, postcall, reconcile, recordings
 from ringbridge_server.api import (
     agents,
+    callbacks,
     calls,
     internal_auth,
     livekit_webhooks,
@@ -118,6 +119,7 @@ def create_app(
     app.include_router(webhook_api.router)
     app.include_router(outbox_api.router)
     app.include_router(project.router)
+    app.include_router(callbacks.router)
 
     @app.get("/healthz", tags=["ops"], summary="Liveness: the process is up")
     async def healthz() -> dict[str, str]:
