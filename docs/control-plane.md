@@ -37,6 +37,7 @@ Settings come from `RINGBRIDGE_*` environment variables or `.env`:
 | `RINGBRIDGE_POSTCALL_GRACE_S` | `10` | Wait after a call ends before reading it, for the last transcript events |
 | `RINGBRIDGE_POSTCALL_TIMEOUT_S` | `300` | Time one extraction may take |
 | `RINGBRIDGE_POSTCALL_MAX_ATTEMPTS` | `4` | Tries when the LLM is down or slow, before the run is `failed` |
+| `RINGBRIDGE_S3_ENDPOINT`, `RINGBRIDGE_RECORDING_*` | unset, ... | Call recordings: the store, retention and download links ([recordings.md](recordings.md#storage)) |
 | `RINGBRIDGE_WEBHOOK_ALLOW_PRIVATE` | `false` | Allow webhook delivery to loopback and private addresses (development only; see [webhooks.md](webhooks.md#destinations)) |
 
 ## Health
@@ -128,6 +129,9 @@ your server's URL.
 - `GET /v1/calls/{id}` and `GET /v1/calls/{id}/events` (`?type=turn&type=tool_call` to filter).
 - `GET /v1/calls/{id}/analysis`: the outcome read from the call once it ended, or why it
   couldn't be ([post-call.md](post-call.md)).
+- `GET /v1/calls/{id}/recording`: the recording's status and an expiring download link;
+  `DELETE` deletes it now ([recordings.md](recordings.md)). `GET`/`PATCH /v1/project` reads and
+  sets how long recordings are kept.
 - `GET /v1/calls/{id}/transcript`: speaker, text and milliseconds since the call started for
   each turn, plus `complete` once the call has ended. `?format=text` gives plain text:
 

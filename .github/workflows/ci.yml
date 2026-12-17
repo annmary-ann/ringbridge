@@ -62,6 +62,8 @@ jobs:
       RINGBRIDGE_TEST_DATABASE_URL: postgresql://ringbridge:ringbridge@localhost:5435/ringbridge
       RINGBRIDGE_REQUIRE_MAILPIT: "1"
       RINGBRIDGE_TEST_MAILPIT: localhost
+      RINGBRIDGE_REQUIRE_S3: "1"
+      RINGBRIDGE_TEST_S3: http://localhost:8333
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
@@ -69,6 +71,15 @@ jobs:
           enable-cache: true
           python-version: ${{ matrix.python }}
       - run: uv sync --locked
+      - name: S3 for the recording tests (SeaweedFS, with the dev stack's credentials)
+        run: |
+          docker run -d --name s3 -p 8333:8333 \
+            -v "$PWD/deploy/compose/seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro" \
+            chrislusf/seaweedfs:4.54 server -dir=/data -s3 -s3.port=8333 \
+            -s3.config=/etc/seaweedfs/s3.json
+          for _ in $(seq 1 60); do curl -sf http://localhost:8333/status >/dev/null && exit 0; sleep 2; done
+          docker logs s3
+          exit 1
       - run: uv run poe test
       - name: Coverage summary
         if: always() && matrix.python == '3.12'
@@ -87,7 +98,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: The local-models profile is valid (its model images are too large to start in CI)
-        run: docker compose --profile local config --quiet
+        run: docker compose --profile local --profile recording config --quiet
       - name: The agent worker image builds and runs
         run: |
           docker build -f deploy/docker/agent.Dockerfile -t ringbridge-agent:ci .

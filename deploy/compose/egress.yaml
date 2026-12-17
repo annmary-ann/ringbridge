@@ -1,0 +1,13 @@
+# LiveKit Egress config for local development only: records calls to the dev S3 (#27).
+# It shares LiveKit's network namespace (compose.yaml), so LiveKit is on 127.0.0.1.
+api_key: devkey
+api_secret: devsecret-devsecret-devsecret-devsecret
+ws_url: ws://127.0.0.1:7880
+redis:
+  address: redis:6379
+health_port: 9090
+log_level: info
+# Dev LiveKit advertises 127.0.0.1 for media, and Chrome leaves loopback out of WebRTC unless told.
+chrome_flags:
+  allow-loopback-in-peer-connection: true
+  disable-features: WebRtcHideLocalIpsWithMdns

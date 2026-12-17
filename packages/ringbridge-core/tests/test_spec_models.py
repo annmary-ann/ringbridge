@@ -6,6 +6,7 @@ import yaml
 
 from ringbridge_core.spec import AgentSpec, json_schema, json_schema_text, load_file, load_text
 from ringbridge_core.spec.expressions import names as condition_names
+from ringbridge_core.spec.loader import Report
 
 REPO = Path(__file__).resolve().parents[3]
 EXAMPLES = sorted((REPO / "examples").glob("*/agent.yaml"))
@@ -78,3 +79,52 @@ def test_issue_paths_are_readable() -> None:
     dotted = {i.dotted for i in report.errors}
     assert "apiVersion" in dotted
     assert "metadata" in dotted
+
+
+@pytest.mark.parametrize(
+    "greeting",
+    [
+        "Hello, this is an AI assistant. This call is recorded.",
+        "Calls may be RECORDED for quality.",
+        "नमस्ते, यह एक AI सहायक है। यह कॉल रिकॉर्ड की जा रही है।",
+        "നമസ്കാരം, ഇതൊരു AI സഹായിയാണ്. ഈ കോൾ റെക്കോർഡ് ചെയ്യുന്നുണ്ട്.",
+    ],
+)
+def test_recording_is_fine_with_a_greeting_that_says_so(greeting: str) -> None:
+    report = _recording_spec(greeting, enabled=True)
+    assert [i.message for i in report.issues if i.severity == "error"] == []
+
+
+def test_recording_off_needs_no_mention() -> None:
+    report = _recording_spec("Hello, this is the clinic's AI assistant.", enabled=False)
+    assert report.issues == []
+
+
+def test_waiving_the_disclosure_waives_the_recording_notice_too() -> None:
+    report = _recording_spec("", enabled=True, waived=True)
+    assert [i.severity for i in report.issues] == ["warning"]
+
+
+def _recording_spec(greeting: str, *, enabled: bool, waived: bool = False) -> Report:
+    disclosures: dict[str, object] = {"greeting": greeting}
+    if waived:
+        disclosures["unsafe_disable_disclosure"] = True
+    doc: dict[str, object] = {
+        "apiVersion": "ringbridge.dev/v1alpha1",
+        "kind": "Agent",
+        "metadata": {"name": "minimal"},
+        "spec": {
+            "language": {"default": "en-US"},
+            "voice": {
+                "stt": {"provider": "deepgram"},
+                "llm": {"provider": "openai", "model": "gpt-4.1-mini"},
+                "tts": {"provider": "cartesia"},
+            },
+            "persona": "You are a helpful receptionist.",
+            "disclosures": disclosures,
+            "recording": {"enabled": enabled},
+            "business": {"timezone": "America/New_York"},
+            "graph": {"start": "g", "nodes": {"g": {"goal": "Help.", "tools": ["call.end"]}}},
+        },
+    }
+    return load_text(json.dumps(doc))

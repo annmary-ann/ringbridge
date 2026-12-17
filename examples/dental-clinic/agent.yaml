@@ -36,6 +36,10 @@ spec:
       Hi, this is Asha, Smile Dental's AI assistant. This call is recorded
       so we can serve you better. How can I help?
 
+  # Both sides of every call, kept for the project's retention period (docs/recordings.md).
+  # The greeting above says so, as it must.
+  recording: { enabled: true }
+
   business:
     timezone: Asia/Kolkata
     hours:

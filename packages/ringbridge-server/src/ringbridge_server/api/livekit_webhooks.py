@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
-from ringbridge_server import postcall, webhooks
+from ringbridge_server import postcall, recordings, webhooks
 from ringbridge_server.api.deps import SessionDep, SettingsDep
 from ringbridge_server.models import Call, CallEvent
 
@@ -32,7 +32,9 @@ _SIP = ParticipantInfo.Kind.Value("SIP")
 class WebhookResult(BaseModel):
     event: str
     room: str | None
-    action: Literal["closed", "already_closed", "unknown_room", "ignored"]
+    action: Literal[
+        "closed", "already_closed", "unknown_room", "ignored", "recording", "ready", "failed"
+    ]
 
 
 def _verify(body: str, auth: str, settings: SettingsDep) -> api.WebhookEvent:
@@ -68,6 +70,10 @@ async def livekit_webhook(
     body = (await request.body()).decode("utf-8", errors="replace")
     auth = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
     event = _verify(body, auth, settings)
+    if event.event.startswith("egress_"):
+        action = await recordings.on_egress_event(session, event.egress_info)
+        room = event.egress_info.room_name or None
+        return WebhookResult(event=event.event, room=room, action=action)
     room = event.room.name or None
     reason = _closing_reason(event)
     if reason is None or room is None:

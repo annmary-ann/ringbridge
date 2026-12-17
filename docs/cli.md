@@ -43,6 +43,9 @@ number then reaches your own agent.
 | `call test DESTINATION --as NUMBER [--no-wait] [--timeout]` | The agent on NUMBER calls DESTINATION through its trunk; prints the transcript when the call ends |
 | `calls list [--limit]` | Recent calls |
 | `calls show ID` | A call's details, transcript and post-call outcome; the short id from `calls list` works |
+| `calls recording ID [--delete]` | A call's recording and a download link that expires; or delete it now ([recordings](recordings.md)) |
+| `project show` | This project's settings |
+| `project retention DAYS\|default` | How long recordings are kept |
 | `outbox list [--dead] [--limit]` | Webhooks, CRM updates and messages waiting to go out, sent, or given up on, with the last error |
 | `outbox replay [IDS...]` | Send dead rows again (these, or all of them). They keep their idempotency keys, so nothing is done twice |
 | `connectors list` | Connectors installed here, built-in and third-party, and the kinds each backs ([connectors](connectors/README.md)) |

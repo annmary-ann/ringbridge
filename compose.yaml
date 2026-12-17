@@ -3,6 +3,7 @@
 #   uv run poe up        # core stack: LiveKit, Redis, Postgres, S3 (SeaweedFS), Mailpit, Jaeger
 #   uv run poe up-sip    # core stack + LiveKit SIP (needs reachable SIP/RTP ports for real calls)
 #   uv run poe up-local  # core stack + free local models (Ollama, Speaches) + the agent worker
+#   docker compose --profile recording up -d   # + LiveKit Egress, to record calls (4 GB image)
 #   uv run poe models    # download the default local models (once; a few GB)
 #
 # Host ports avoid other local stacks (5432, 5433, 5434, 16686-16687, 4317-4320) and can be
@@ -88,6 +89,23 @@ services:
       interval: 3s
       timeout: 3s
       retries: 40
+
+  egress:
+    # Records calls to S3 when an agent has spec.recording.enabled (#27, docs/recordings.md).
+    image: livekit/egress:v1.12
+    profiles: ["recording"]
+    environment:
+      EGRESS_CONFIG_FILE: /etc/egress.yaml
+    volumes:
+      - ./deploy/compose/egress.yaml:/etc/egress.yaml:ro
+    cap_add: ["SYS_ADMIN"] # for the headless Chrome Egress uses for some layouts
+    # Shares LiveKit's network namespace: dev LiveKit advertises 127.0.0.1 for media (#5).
+    network_mode: "service:livekit"
+    depends_on:
+      livekit:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
 
   mailpit:
     # Catches every email the `smtp` connector sends in development (#22): nothing leaves the

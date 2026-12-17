@@ -13,12 +13,13 @@ from fastapi import FastAPI, Request, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from ringbridge_server import __version__, outbox, postcall, reconcile
+from ringbridge_server import __version__, outbox, postcall, reconcile, recordings
 from ringbridge_server.api import (
     agents,
     calls,
     internal_auth,
     livekit_webhooks,
+    project,
     telephony,
 )
 from ringbridge_server.api import (
@@ -37,7 +38,12 @@ log = logging.getLogger("ringbridge.server")
 READY_TIMEOUT_S = 2.0
 
 
-def create_app(settings: Settings | None = None, *, sip: SipControl | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    sip: SipControl | None = None,
+    egress: recordings.Egress | None = None,
+) -> FastAPI:
     settings = settings or get_settings()
     engine = make_engine(settings)
     sip = sip or LiveKitSip(settings)
@@ -72,8 +78,13 @@ def create_app(settings: Settings | None = None, *, sip: SipControl | None = Non
                     max_attempts=settings.postcall_max_attempts,
                 )
             )
+        sweep_task = None
+        if settings.recording_sweep_interval_s > 0:
+            sweep_task = asyncio.create_task(
+                recordings.run_forever(maker, settings, settings.recording_sweep_interval_s)
+            )
         yield
-        tasks = [t for t in (loop_task, dispatch_task, postcall_task) if t is not None]
+        tasks = [t for t in (loop_task, dispatch_task, postcall_task, sweep_task) if t is not None]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -92,6 +103,7 @@ def create_app(settings: Settings | None = None, *, sip: SipControl | None = Non
     maker = make_sessionmaker(engine)
     app.state.sessionmaker = maker
     app.state.sip = sip
+    app.state.egress = egress or recordings.LiveKitEgress(settings)
     app.state.schema_head = head_revision()
 
     app.middleware("http")(_request_context)
@@ -105,6 +117,7 @@ def create_app(settings: Settings | None = None, *, sip: SipControl | None = Non
     app.include_router(livekit_webhooks.router)
     app.include_router(webhook_api.router)
     app.include_router(outbox_api.router)
+    app.include_router(project.router)
 
     @app.get("/healthz", tags=["ops"], summary="Liveness: the process is up")
     async def healthz() -> dict[str, str]:

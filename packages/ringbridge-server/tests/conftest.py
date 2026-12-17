@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from ringbridge_server import migrate
 from ringbridge_server.app import create_app
+from ringbridge_server.s3 import S3, S3Error
 from ringbridge_server.settings import Settings
 from ringbridge_server.testing import InMemorySip
 
@@ -31,6 +32,7 @@ DEFAULT_ADMIN_URL = "postgresql://ringbridge:ringbridge@localhost:5435/ringbridg
 REPO = Path(__file__).resolve().parents[3]
 EXAMPLE_SPEC = REPO / "examples" / "dental-clinic" / "agent.yaml"
 TENANT_TABLES = (
+    "recordings",
     "post_call_runs",
     "outbox",
     "webhook_endpoints",
@@ -88,6 +90,7 @@ def settings(database_url: str) -> Settings:
 async def _truncate(engine: AsyncEngine) -> None:
     async with engine.begin() as conn:
         await conn.execute(text(f"TRUNCATE {', '.join(TENANT_TABLES)} CASCADE"))
+        await conn.execute(text("UPDATE projects SET recording_retention_days = NULL"))
 
 
 @pytest.fixture
@@ -117,3 +120,21 @@ async def client(settings: Settings, sip: InMemorySip) -> AsyncIterator[httpx.As
 @pytest.fixture
 def spec_text() -> str:
     return EXAMPLE_SPEC.read_text(encoding="utf-8")
+
+
+# S3 for tests: SeaweedFS in the dev stack and CI (ADR-0015). RINGBRIDGE_TEST_S3 is its URL;
+# RINGBRIDGE_REQUIRE_S3 makes a missing store an error instead of a skip.
+S3_URL = os.environ.get("RINGBRIDGE_TEST_S3", "http://localhost:8333")
+
+
+@pytest.fixture
+async def store() -> S3:
+    s3 = S3(S3_URL, "ringbridge-test", "ringbridge", "ringbridge-dev-only")
+    async with httpx.AsyncClient(timeout=10) as http:
+        try:
+            await s3.ensure_bucket(http)
+        except S3Error:
+            if os.environ.get("RINGBRIDGE_REQUIRE_S3"):
+                raise
+            pytest.skip("S3 is not running (docker compose up -d s3)")
+    return s3

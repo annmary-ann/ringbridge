@@ -125,6 +125,13 @@ class Disclosures(Strict):
     )
 
 
+class Recording(Strict):
+    """Record calls (#27): both sides mixed into one audio file, kept for the project's
+    retention period. The greeting must say the call is recorded (ADR-0013)."""
+
+    enabled: bool = Field(False, description="Record every call this agent handles.")
+
+
 class Business(Strict):
     timezone: NonEmpty = Field(description="IANA time zone, e.g. Asia/Kolkata.")
     hours: dict[str, str] = Field(
@@ -320,6 +327,7 @@ class AgentBody(Strict):
     voice: VoiceConfig
     persona: NonEmpty
     disclosures: Disclosures = Field(default_factory=Disclosures)
+    recording: Recording = Field(default_factory=Recording)
     business: Business
     graph: Graph
     connectors: Connectors = Field(default_factory=Connectors)

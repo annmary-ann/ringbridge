@@ -222,3 +222,24 @@ def test_dead_outbox_rows_are_listed_and_replayed(server: TestClient, database_u
     assert "no dead row with an id starting 'ffffffff'" in bad.output
     assert "requeued 1 row(s)" in ok("outbox", "replay")
     assert "nothing dead" in ok("outbox", "list", "--dead")
+
+
+def test_recording_retention_is_set_per_project(server: TestClient) -> None:
+    assert "recordings kept 30 days (the deployment default)" in ok("project", "show")
+    assert "recordings kept 1 day" in ok("project", "retention", "1")
+    assert as_json("project", "show")["recording_retention_days"] == 1
+    assert "recordings kept 30 days" in ok("project", "retention", "default")
+    bad = run(cli.app, ["project", "retention", "forever"])
+    assert bad.exit_code != 0
+    assert "give a number of days, or 'default'" in bad.output
+
+
+def test_a_call_without_a_recording_says_so(server: TestClient) -> None:
+    r = server.post(
+        "/internal/calls",
+        json={"direction": "inbound", "livekit_room": "cli-rec"},
+        headers={"authorization": f"Bearer {worker_auth.issue(WORKER_SECRET, 60).token}"},
+    )
+    out = run(cli.app, ["calls", "recording", r.json()["id"]])
+    assert out.exit_code != 0
+    assert "this call has no recording" in out.output
