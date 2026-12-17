@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -33,6 +33,10 @@ class OutboxRowOut(BaseModel):
     attempts: int
     next_attempt_at: datetime
     last_error: str | None
+    result: dict[str, Any] | None = Field(
+        description="What the destination answered: a webhook's HTTP status, a message's "
+        "provider id and status"
+    )
     delivered_at: datetime | None
     created_at: datetime
 

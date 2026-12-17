@@ -29,8 +29,10 @@ from ringbridge_server.postcall import LEASE_MARGIN_S
 pytestmark = [pytest.mark.anyio, pytest.mark.integration]
 
 AUTH = {"authorization": f"Bearer {worker_auth.issue('test-worker-token', 3600).token}"}
-T0 = datetime(2026, 12, 16, 10, 0, tzinfo=UTC)
-LATER = T0 + timedelta(minutes=1)
+T0 = datetime(2026, 12, 16, 10, 0, tzinfo=UTC)  # when the call's events happened
+# Runs are due a grace period after the *real* time the call ended, so "later" is relative to
+# the real clock: a day ahead is past any grace period, however slow the suite is.
+LATER = datetime.now(UTC) + timedelta(days=1)
 LIVEKIT_SECRET = "devsecret-devsecret-devsecret-devsecret"  # past the grace period
 TIMEOUT_S = 5.0
 LEASE = timedelta(seconds=TIMEOUT_S + LEASE_MARGIN_S)
@@ -151,7 +153,8 @@ async def test_an_ended_call_gets_its_outcome_once(
     call_id = await _ended_call(client, spec_text)
     assert (await client.get(f"/v1/calls/{call_id}/analysis")).json()["status"] == "pending"
     # Not due yet: the last transcript events may still be on their way.
-    assert (await postcall.run_due(maker, llm_for=Script().factory(), now=T0)).done == 0
+    now = datetime.now(UTC)
+    assert (await postcall.run_due(maker, llm_for=Script().factory(), now=now)).done == 0
 
     llm = Script({"_reasoning": "Asha is new and the booking succeeded."} | GOOD)
     assert (await _run(maker, llm)).done == 1

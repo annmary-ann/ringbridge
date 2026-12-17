@@ -1,6 +1,6 @@
 # Ringbridge local development stack.
 #
-#   uv run poe up        # core stack: LiveKit, Redis, Postgres, S3 (SeaweedFS), Jaeger
+#   uv run poe up        # core stack: LiveKit, Redis, Postgres, S3 (SeaweedFS), Mailpit, Jaeger
 #   uv run poe up-sip    # core stack + LiveKit SIP (needs reachable SIP/RTP ports for real calls)
 #   uv run poe up-local  # core stack + free local models (Ollama, Speaches) + the agent worker
 #   uv run poe models    # download the default local models (once; a few GB)
@@ -88,6 +88,19 @@ services:
       interval: 3s
       timeout: 3s
       retries: 40
+
+  mailpit:
+    # Catches every email the `smtp` connector sends in development (#22): nothing leaves the
+    # machine. Read them at http://localhost:8025.
+    image: axllent/mailpit:v1.35.1
+    ports:
+      - "${RINGBRIDGE_SMTP_PORT:-1025}:1025"
+      - "${RINGBRIDGE_MAILPIT_UI_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
 
   jaeger:
     image: jaegertracing/jaeger:2.23.0

@@ -110,6 +110,28 @@ spec:
         goal: Confirm what happens next and end the call politely.
         tools: [call.end]
 
+  # Messages for follow-ups (post_call.follow_ups), by name, locale and channel. Placeholders
+  # come from the call: the post_call.extract fields, plus caller_name, caller_phone,
+  # caller_email, appointment ("Tue 5 Jan, 10:00 AM" in the clinic's time zone),
+  # appointment_date, appointment_time, service and direction (docs/messaging.md).
+  templates:
+    booking-confirmation:
+      en-IN:
+        whatsapp: "Hi {caller_name}, your Smile Dental appointment is booked for {appointment}. Reply here or call us to change it."
+        sms: "Smile Dental: {caller_name}, you're booked for {appointment}. Call us to change it."
+        email:
+          subject: "Your Smile Dental appointment, {appointment}"
+          body: |
+            Hi {caller_name},
+
+            Your appointment at Smile Dental is booked for {appointment_date} at {appointment_time}.
+            To move or cancel it, just call us.
+
+            Smile Dental, Kochi
+    booking-updated:
+      en-IN:
+        sms: "Smile Dental: {caller_name}, your appointment is now {appointment}. Call us to change it."
+
   post_call:
     extract:
       outcome:

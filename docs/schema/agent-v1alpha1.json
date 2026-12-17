@@ -26,6 +26,39 @@
         "post_call": {
           "$ref": "#/$defs/PostCall"
         },
+        "templates": {
+          "description": "Messages for follow-ups, by name, locale and channel.",
+          "patternProperties": {
+            "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+              "patternProperties": {
+                "^[a-z]{2,3}(-[A-Z]{2})?$": {
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      {
+                        "$ref": "#/$defs/TemplateText"
+                      }
+                    ]
+                  },
+                  "propertyNames": {
+                    "enum": [
+                      "sms",
+                      "whatsapp",
+                      "email"
+                    ]
+                  },
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "title": "Templates",
+          "type": "object"
+        },
         "voice": {
           "$ref": "#/$defs/VoiceConfig"
         }
@@ -147,11 +180,25 @@
               "$ref": "#/$defs/ConnectorRef"
             },
             {
+              "additionalProperties": {
+                "$ref": "#/$defs/ConnectorRef"
+              },
+              "propertyNames": {
+                "enum": [
+                  "sms",
+                  "whatsapp",
+                  "email"
+                ]
+              },
+              "type": "object"
+            },
+            {
               "type": "null"
             }
           ],
           "default": null,
-          "description": "Backs message.send."
+          "description": "Backs message.send and follow-up messages: one connector, or one per channel, e.g. `{ email: { provider: smtp }, sms: { provider: http } }`.",
+          "title": "Messaging"
         }
       },
       "title": "Connectors",
@@ -699,9 +746,11 @@
             }
           ],
           "default": null,
+          "description": "Used instead when the channel can't be: the messaging connector doesn't send on it, the template has no text for it, or there is no address for the caller.",
           "title": "Fallback"
         },
         "template": {
+          "description": "A key of spec.templates.",
           "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
           "title": "Template",
           "type": "string"
@@ -771,6 +820,36 @@
         "type"
       ],
       "title": "SlotSpec",
+      "type": "object"
+    },
+    "TemplateText": {
+      "additionalProperties": false,
+      "description": "One channel's text. `{variable}` placeholders are filled from the call.",
+      "properties": {
+        "body": {
+          "minLength": 1,
+          "title": "Body",
+          "type": "string"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Email only, and required for email.",
+          "title": "Subject"
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "title": "TemplateText",
       "type": "object"
     },
     "TransferConfig": {

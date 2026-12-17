@@ -2,20 +2,18 @@
 
 from __future__ import annotations
 
-import re
 from collections import deque
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from ringbridge_core.spec import expressions
 from ringbridge_core.spec.issues import Issue, Path
-from ringbridge_core.spec.models import AgentSpec
+from ringbridge_core.spec.models import AgentSpec, TemplateText
+from ringbridge_core.spec.templates import TEMPLATE_VARIABLES, placeholders
 from ringbridge_core.spec.tools import BUILTIN_TOOLS, SIDE_EFFECT_TOOLS, TOOL_CONNECTOR
 
 # Names a follow-up `when` expression may use besides the agent's own outcome fields.
 FOLLOW_UP_VARIABLES = frozenset({"attempt", "direction", "duration_s"})
 _KNOWN_TOOLS = ", ".join(sorted(BUILTIN_TOOLS))
-_EXPR_KEYWORDS = frozenset({"and", "or", "not", "in", "is", "true", "false", "none"})
-_STRING_LITERAL = re.compile(r"'[^']*'|\"[^\"]*\"")
-_IDENTIFIER = re.compile(r"\b[a-zA-Z_][a-zA-Z0-9_]*\b")
 
 
 def check(agent: AgentSpec) -> list[Issue]:
@@ -126,16 +124,69 @@ def check(agent: AgentSpec) -> list[Issue]:
         ):
             warn(gpath, "no reachable node can end the call (call.end) or transfer it")
 
-    # ---- post-call
+    # ---- templates
     fields = set(body.post_call.extract)
+    variables = fields | TEMPLATE_VARIABLES
+    for name, by_locale in body.templates.items():
+        for loc, by_channel in by_locale.items():
+            tpath: Path = (*root, "templates", name, loc)
+            if loc not in locales:
+                warn(tpath, f"{loc!r} is not the default or an allowed locale; it is never used")
+            for channel, text in by_channel.items():
+                tt = text if isinstance(text, TemplateText) else TemplateText(body=text)
+                cpath: Path = (*tpath, channel)
+                if channel == "email" and tt.subject is None:
+                    err(cpath, "an email template needs a subject")
+                if channel != "email" and tt.subject is not None:
+                    err((*cpath, "subject"), "only email templates have a subject")
+                for part, value in (("subject", tt.subject), ("body", tt.body)):
+                    if value is None:
+                        continue
+                    try:
+                        used = placeholders(value)
+                    except ValueError as e:
+                        err((*cpath, part), str(e))
+                        continue
+                    for var in used:
+                        if var not in variables:
+                            known = ", ".join(sorted(variables))
+                            err((*cpath, part), f"unknown variable {{{var}}}; known: {known}")
+
+    # ---- post-call
     for i, fu in enumerate(body.post_call.follow_ups):
         fpath: Path = (*root, "post_call", "follow_ups", i)
-        for name in _identifiers(fu.when):
+        try:
+            names = expressions.names(fu.when)
+        except expressions.ExpressionError as e:
+            err((*fpath, "when"), str(e))
+            names = []
+        for name in names:
             if name not in fields and name not in FOLLOW_UP_VARIABLES:
                 known = ", ".join(sorted(fields | FOLLOW_UP_VARIABLES)) or "none"
                 err((*fpath, "when"), f"unknown name {name!r} in condition; known: {known}")
-        if fu.send and fu.send.fallback == fu.send.channel:
+        if fu.send is None:
+            continue
+        if fu.send.fallback == fu.send.channel:
             err((*fpath, "send", "fallback"), "fallback channel is the same as the channel")
+        template = body.templates.get(fu.send.template)
+        if template is None:
+            known = ", ".join(sorted(body.templates)) or "none"
+            err((*fpath, "send", "template"), f"no template {fu.send.template!r}; known: {known}")
+        else:
+            channels = [c for c in (fu.send.channel, fu.send.fallback) if c is not None]
+            default = template.get(lang.default, {})
+            if not any(c in default for c in channels):
+                err(
+                    (*fpath, "send", "template"),
+                    f"template {fu.send.template!r} has no {' or '.join(channels)} text for the "
+                    f"default locale {lang.default!r}",
+                )
+        if body.connectors.messaging is None:
+            warn(
+                (*fpath, "send"),
+                "sending needs a messaging connector (spec.connectors.messaging); without one "
+                "this follow-up is skipped",
+            )
 
     return issues
 
@@ -150,13 +201,3 @@ def _reachable(agent: AgentSpec) -> set[str]:
                 seen.add(t.to)
                 queue.append(t.to)
     return seen
-
-
-def _identifiers(expr: str) -> list[str]:
-    stripped = _STRING_LITERAL.sub("''", expr)
-    out: list[str] = []
-    for m in _IDENTIFIER.finditer(stripped):
-        name = m.group(0)
-        if name.lower() not in _EXPR_KEYWORDS and not name.isdigit() and name not in out:
-            out.append(name)
-    return out

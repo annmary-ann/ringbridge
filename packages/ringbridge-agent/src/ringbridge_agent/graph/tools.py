@@ -219,7 +219,7 @@ class ConnectorBackend:
                 except Exception as e:  # a bad connector must not stop the call
                     log.error(
                         "connector not built",
-                        extra={"kind": kind, "provider": ref.provider, "error": repr(e)},
+                        extra={"kind": kind, "provider": _provider_ids(ref), "error": repr(e)},
                     )
         return cls(providers, call_id=call_id, timezone=ctx.timezone, caller=caller, now=ctx.now)
 
@@ -566,3 +566,9 @@ def _phone_or_none(raw: str | None) -> str | None:
         return e164(raw)
     except ValueError:
         return None  # a SIP URI or a withheld number: no caller ID to use
+
+
+def _provider_ids(ref: Any) -> str:
+    if isinstance(ref, Mapping):
+        return ", ".join(f"{ch}: {r.provider}" for ch, r in ref.items())
+    return str(ref.provider)

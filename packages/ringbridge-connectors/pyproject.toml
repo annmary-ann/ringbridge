@@ -26,6 +26,8 @@ testing = ["anyio>=4", "pytest>=8"]
 [project.entry-points."ringbridge.connectors"]
 fake = "ringbridge_connectors.fake:FAKE"
 calcom = "ringbridge_connectors.calcom:CALCOM"
+smtp = "ringbridge_connectors.smtp:SMTP"
+http = "ringbridge_connectors.http_api:HTTP"
 
 [project.urls]
 Homepage = "https://github.com/annmary-ann/ringbridge"

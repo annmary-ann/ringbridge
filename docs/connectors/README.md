@@ -29,7 +29,8 @@ the agent tells the caller it can't do that yet rather than pretending it did.
 | `jsonfile` | crm, messaging | [Example third-party package](../../examples/connectors/ringbridge-connector-jsonfile): contacts in a JSON file, messages written to a JSONL file |
 | Google Calendar | calendar | #19 |
 | HubSpot | crm | #21 |
-| Email (SMTP), bring-your-own SMS | messaging | #22 |
+| `smtp` | messaging | Built in. Email through any SMTP server; Mailpit in development ([messaging.md](../messaging.md#smtp-email)) |
+| `http` | messaging | Built in. SMS or WhatsApp through any provider's HTTP API, described in the spec ([messaging.md](../messaging.md#http-sms-or-whatsapp-through-any-providers-api)) |
 | Cal.com | calendar | #20 (help wanted) |
 
 `ringbridge connectors list` shows what is installed where you run it.

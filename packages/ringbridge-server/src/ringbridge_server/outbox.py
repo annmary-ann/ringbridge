@@ -34,13 +34,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Protocol
 
 import httpx
+from pydantic import BaseModel
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ringbridge_core.connectors import errors as connector_errors
 from ringbridge_core.connectors.registry import ConnectorContext, Registry
-from ringbridge_core.connectors.types import CallNote, ContactInput, Message
+from ringbridge_core.connectors.types import CallNote, ContactInput, Message, SendResult
 from ringbridge_core.spec import AgentSpec
 from ringbridge_server import egress
 from ringbridge_server.models import AgentVersion, OutboxEvent
@@ -142,7 +143,8 @@ class Context:
     now: datetime
 
 
-Deliverer = Callable[[Claimed, Context], Awaitable[None]]
+# A deliverer returns what the destination answered, stored on the row as `result`.
+Deliverer = Callable[[Claimed, Context], Awaitable[dict[str, Any] | None]]
 
 
 # ------------------------------------------------------------------ enqueue
@@ -229,7 +231,7 @@ def _check(kind: Any, value: Any) -> Any:
 # ------------------------------------------------------------------ deliverers
 
 
-async def deliver_connector(row: Claimed, ctx: Context) -> None:
+async def deliver_connector(row: Claimed, ctx: Context) -> dict[str, Any] | None:
     kind, op = row.event_type.split(".", 1)
     spec = CONNECTOR_OPS[(kind, op)]
     args = {
@@ -239,9 +241,17 @@ async def deliver_connector(row: Claimed, ctx: Context) -> None:
     version_id = uuid.UUID(row.payload["agent_version_id"])
     try:
         provider = await ctx.providers.get(version_id, kind)  # type: ignore[arg-type]
-        await getattr(provider, op)(**args, idem_key=row.idem_key)
+        answer = await getattr(provider, op)(**args, idem_key=row.idem_key)
     except connector_errors.ConnectorError as e:
         raise DeliveryError(f"{type(e).__name__}: {e}", retry=e.retryable) from e
+    if isinstance(answer, SendResult) and answer.status == "failed":
+        # The provider took the request and said no: retrying the same message won't help.
+        why = f" ({answer.detail})" if answer.detail else ""
+        raise DeliveryError(f"the provider reported the message failed{why}", retry=False)
+    if isinstance(answer, BaseModel):
+        dumped: dict[str, Any] = answer.model_dump(mode="json")
+        return dumped
+    return {"id": str(answer)} if answer is not None else None
 
 
 def deliverers() -> dict[str, Deliverer]:
@@ -299,6 +309,7 @@ async def _settle(
     maker: async_sessionmaker[AsyncSession],
     claimed: Claimed,
     error: DeliveryError | None,
+    result: dict[str, Any] | None,
     now: datetime,
     report: DispatchReport,
     *,
@@ -314,6 +325,7 @@ async def _settle(
             return
         if error is None:
             row.status, row.delivered_at, row.last_error = "delivered", now, None
+            row.result = result
             report.delivered += 1
             return
         row.last_error = str(error)[:2000]
@@ -377,11 +389,12 @@ async def dispatch_pending(
             while claimed and done < batch_size:
                 [row] = claimed
                 done += 1
-                error = await _deliver_one(handlers, row, ctx, timeout_s)
+                error, result = await _deliver_one(handlers, row, ctx, timeout_s)
                 await _settle(
                     maker,
                     row,
                     error,
+                    result,
                     clock(),
                     report,
                     max_attempts=max_attempts,
@@ -407,20 +420,19 @@ async def dispatch_pending(
 
 async def _deliver_one(
     handlers: Mapping[str, Deliverer], row: Claimed, ctx: Context, timeout_s: float
-) -> DeliveryError | None:
+) -> tuple[DeliveryError | None, dict[str, Any] | None]:
     handler = handlers.get(row.connector)
     if handler is None:
-        return DeliveryError(f"no deliverer for connector '{row.connector}'", retry=False)
+        return DeliveryError(f"no deliverer for connector '{row.connector}'", retry=False), None
     try:
-        await asyncio.wait_for(handler(row, ctx), timeout_s)
+        return None, await asyncio.wait_for(handler(row, ctx), timeout_s)
     except DeliveryError as e:
-        return e
+        return e, None
     except TimeoutError:
-        return DeliveryError(f"timed out after {timeout_s:g} s", retry=True)
+        return DeliveryError(f"timed out after {timeout_s:g} s", retry=True), None
     except Exception as e:  # a bug or an unexpected library error: retry, and say so
         log.exception("outbox delivery raised", extra={"outbox_id": str(row.id)})
-        return DeliveryError(f"{type(e).__name__}: {e}", retry=True)
-    return None
+        return DeliveryError(f"{type(e).__name__}: {e}", retry=True), None
 
 
 async def replay(
