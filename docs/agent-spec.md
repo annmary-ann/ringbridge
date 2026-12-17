@@ -26,6 +26,7 @@ spec:
                  fallbacks: { llm: [...] }, turn: {...}, overrides: { hi-IN: {...} } }
   persona:     "Who the agent is and how it talks."
   disclosures: { greeting: "Hi, this is ... an AI assistant. This call is recorded." }
+  recording:   { enabled: true }
   business:    { timezone: Asia/Kolkata, hours: { mon-sat: "09:00-19:00", sun: closed }, knowledge: [...] }
   connectors:  { calendar: { provider: fake }, crm: {...}, messaging: {...} }
   templates:   { booking-confirmation: { en-IN: { sms: "...", email: { subject, body } } } }
@@ -40,6 +41,9 @@ Unknown keys are errors everywhere, so a typo like `persnoa:` is caught instead 
 tried in order when one fails, and `turn` sets endpointing and interruptions. `overrides`
 replaces a stage's provider for one language. Providers, their options and the defaults are
 in [providers](providers.md).
+
+`recording` records every call to your S3-compatible store and deletes it when the project's
+retention period ends ([recordings](recordings.md)).
 
 `connectors` picks what the tools act on: a calendar for `calendar.*`, a CRM for
 `crm.lookup_contact` and call logging, and messaging for `message.send`. Each is a block like
@@ -78,6 +82,7 @@ Conditions, templates, their variables and the messaging connectors are in [mess
 - the start node or a transition target doesn't exist
 - an unknown tool, or `confirm_before` naming a tool the node doesn't have
 - a missing disclosure greeting
+- recording on, and a greeting that doesn't say the call is recorded
 - an unknown time zone
 - an override for a locale that isn't allowed
 - a follow-up condition using an unknown name, or anything but comparisons, `and`, `or` and `not`

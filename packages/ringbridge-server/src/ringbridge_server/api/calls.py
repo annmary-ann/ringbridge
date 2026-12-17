@@ -4,10 +4,20 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+import httpx
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    status,
+)
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from sqlalchemy import select, text
@@ -25,7 +35,7 @@ from ringbridge_core.events import (
     payload_of,
     render_transcript,
 )
-from ringbridge_server import postcall, routing, webhooks
+from ringbridge_server import postcall, recordings, routing, webhooks
 from ringbridge_server.api.deps import ProjectDep, SessionDep, SettingsDep, SipDep
 from ringbridge_server.api.internal_auth import require_worker
 from ringbridge_server.models import (
@@ -36,9 +46,12 @@ from ringbridge_server.models import (
     OutboxEvent,
     PhoneNumber,
     PostCallRun,
+    Project,
+    Recording,
     SipTrunk,
 )
 from ringbridge_server.models import CallEvent as CallEventRow
+from ringbridge_server.s3 import S3Error
 
 _EVENT = TypeAdapter[CallEvent](CallEvent)
 
@@ -310,6 +323,8 @@ async def ingest_events(
     session: SessionDep,
     project_id: ProjectDep,
     settings: SettingsDep,
+    request: Request,
+    background: BackgroundTasks,
 ) -> IngestResult:
     """Store a batch of events. Safe to retry: events already stored are skipped by id.
 
@@ -338,6 +353,7 @@ async def ingest_events(
         )
     )
 
+    record: uuid.UUID | None = None
     for e in sorted(batch.events, key=lambda e: e.seq):
         if e.event_id not in inserted:
             continue
@@ -349,6 +365,8 @@ async def ingest_events(
             call.to_number = call.to_number or e.to_number
             call.trace_id = call.trace_id or e.trace_id
             await webhooks.enqueue_call_started(session, call, e)
+            if await _records(session, call) and await recordings.schedule(session, call, settings):
+                record = call.id
         elif isinstance(e, CallEnded) and call.ended_at is None:
             call.status = e.status
             call.ended_at = e.occurred_at
@@ -360,7 +378,22 @@ async def ingest_events(
             await webhooks.enqueue_booking_created(session, call, e)
 
     duplicates = [e.event_id for e in batch.events if e.event_id not in inserted]
+    if record is not None:
+        # Committed first, so the start (after the response) finds the row.
+        await session.commit()
+        background.add_task(
+            recordings.start, request.app.state.sessionmaker, request.app.state.egress, record
+        )
     return IngestResult(accepted=len(inserted), duplicates=duplicates, status=call.status)
+
+
+async def _records(session: SessionDep, call: Call) -> bool:
+    """Whether the call's agent version asks for recording (`spec.recording.enabled`)."""
+    if call.agent_version_id is None:
+        return False
+    version = await session.get(AgentVersion, call.agent_version_id)
+    spec = version.spec.get("spec", {}) if version is not None else {}
+    return bool(spec.get("recording", {}).get("enabled"))
 
 
 # ------------------------------------------------------------------ public routes
@@ -500,6 +533,75 @@ async def get_analysis(
                     "result": row.result,
                 }
     return out
+
+
+class RecordingOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    status: str = Field(description="starting, recording, ready, failed (see error) or deleted")
+    size_bytes: int | None
+    duration_ms: int | None
+    error: str | None
+    started_at: datetime | None
+    ended_at: datetime | None
+    deleted_at: datetime | None
+    delete_after: datetime | None = Field(
+        None, description="When the retention period ends and the file is deleted"
+    )
+    url: str | None = Field(None, description="Download link, while ready; it expires")
+    url_expires_at: datetime | None = None
+
+
+async def _recording_or_404(
+    session: SessionDep, project_id: uuid.UUID, call_id: uuid.UUID
+) -> Recording:
+    await _call_or_404(session, project_id, call_id)
+    rec = await session.get(Recording, call_id)
+    if rec is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "this call has no recording")
+    return rec
+
+
+@public.get("/{call_id}/recording", responses={404: {"description": "Not found"}})
+async def get_recording(
+    call_id: uuid.UUID, session: SessionDep, project_id: ProjectDep, settings: SettingsDep
+) -> RecordingOut:
+    """The call's recording, with a download link that expires
+    (`RINGBRIDGE_RECORDING_URL_TTL_S`, 15 minutes by default)."""
+    rec = await _recording_or_404(session, project_id, call_id)
+    out = RecordingOut.model_validate(rec)
+    if rec.status == "ready" and rec.ended_at is not None:
+        project = await session.get(Project, rec.project_id)
+        days = (project.recording_retention_days if project else None) or (
+            settings.recording_retention_days
+        )
+        out.delete_after = rec.ended_at + timedelta(days=days)
+        store = recordings.store_of(settings)
+        if store is not None:
+            now = datetime.now(UTC)
+            out.url = recordings.download_url(store, rec, settings.recording_url_ttl_s, now)
+            out.url_expires_at = now + timedelta(seconds=settings.recording_url_ttl_s)
+    return out
+
+
+@public.delete(
+    "/{call_id}/recording",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={404: {"description": "Not found"}, 502: {"description": "Storage refused"}},
+)
+async def delete_recording(
+    call_id: uuid.UUID, session: SessionDep, project_id: ProjectDep, settings: SettingsDep
+) -> None:
+    """Delete the recording now, before its retention period ends (for example on request
+    from the caller). The row stays, marked deleted, so the call shows it existed."""
+    rec = await _recording_or_404(session, project_id, call_id)
+    if rec.status == "deleted":
+        return
+    async with httpx.AsyncClient(timeout=30) as http:
+        try:
+            await recordings.delete_now(recordings.store_of(settings), http, rec)
+        except S3Error as e:
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"storage refused: {e}") from e
 
 
 @public.get("/{call_id}/events", responses={404: {"description": "Not found"}})

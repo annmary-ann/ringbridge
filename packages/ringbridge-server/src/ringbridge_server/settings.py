@@ -88,6 +88,21 @@ class Settings(BaseSettings):
     # Deliver to loopback, private, link-local and other non-public addresses. Off by default
     # (SSRF guard, see ringbridge_server.egress); turn on for a receiver on your own machine.
     webhook_allow_private: bool = False
+    # Recordings (#27): any S3-compatible store (ADR-0015). Unset endpoint: recording is off,
+    # and calls of agents that ask for it say why on GET /v1/calls/{id}/recording.
+    s3_endpoint: str | None = None
+    s3_bucket: str = "ringbridge-recordings"
+    s3_region: str = "us-east-1"
+    s3_access_key: str = ""
+    s3_secret_key: SecretStr = SecretStr("")
+    s3_path_style: bool = True
+    # Where LiveKit Egress reaches the store, if not at s3_endpoint (in Docker: http://s3:8333).
+    s3_egress_endpoint: str | None = None
+    # Where download links point, if users reach the store elsewhere.
+    s3_public_endpoint: str | None = None
+    recording_retention_days: int = Field(default=30, ge=1, le=3650)
+    recording_url_ttl_s: int = Field(default=900, ge=60, le=604_800)
+    recording_sweep_interval_s: float = Field(default=3600, ge=0)
 
     @property
     def async_database_url(self) -> str:

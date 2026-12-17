@@ -53,6 +53,7 @@ CALL_STATUSES = (
 WEBHOOK_EVENT_TYPES = ("call.started", "call.ended", "call.analyzed", "booking.created")
 OUTBOX_STATUSES = ("pending", "delivered", "dead")
 POST_CALL_STATUSES = ("pending", "done", "failed", "skipped")
+RECORDING_STATUSES = ("starting", "recording", "ready", "failed", "deleted")
 
 # Tables whose rows may never change once written (enforced by trigger in the migrations).
 IMMUTABLE_TABLES = ("agent_versions", "call_events")
@@ -102,6 +103,8 @@ class Project(Base):
     id: Mapped[uuid.UUID] = _uuid_pk()
     slug: Mapped[str] = mapped_column(String(63), unique=True)
     name: Mapped[str] = mapped_column(String(200))
+    # Days a call recording is kept; None: the deployment's RINGBRIDGE_RECORDING_RETENTION_DAYS.
+    recording_retention_days: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = _created_at()
 
 
@@ -358,4 +361,34 @@ class PostCallRun(Base):
     )
     model: Mapped[str | None] = mapped_column(String(200))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created_at()
+
+
+class Recording(Base):
+    """A call's recording (#27): both sides mixed, written to S3 by LiveKit Egress.
+
+    `starting` when the call starts and the agent records; `recording` once Egress runs; `ready`
+    with the file's key, size and duration when Egress finishes; `failed` with `error`; and
+    `deleted` once the retention period has passed (or someone deleted it), with the file gone.
+    """
+
+    __tablename__ = "recordings"
+    __table_args__ = (
+        CheckConstraint(_in("status", RECORDING_STATUSES), name="status"),
+        Index("ix_recordings_status_ended_at", "status", "ended_at"),
+    )
+
+    call_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("calls.id", ondelete="CASCADE"), primary_key=True
+    )
+    project_id: Mapped[uuid.UUID] = _project_fk()
+    status: Mapped[str] = mapped_column(String(16), server_default="starting")
+    egress_id: Mapped[str | None] = mapped_column(String(64), unique=True)
+    storage_key: Mapped[str] = mapped_column(String(512))
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created_at()

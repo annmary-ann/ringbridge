@@ -68,6 +68,7 @@ Phone ─SIP─► LiveKit SIP ─► Agent workers (STT → LLM → TTS, graph 
 - [Simulated callers](docs/simulation.md): scenario suites that test an agent without a phone call
 - [Post-call](docs/post-call.md): each call's outcome, read from its transcript and validated
 - [Messaging](docs/messaging.md): follow-up email, SMS and WhatsApp, with your own providers
+- [Recordings](docs/recordings.md): call recordings in your own S3-compatible store, deleted on schedule
 
 ## Contributing
 

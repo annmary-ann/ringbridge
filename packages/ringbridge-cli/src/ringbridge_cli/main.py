@@ -52,6 +52,8 @@ outbox_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(outbox_app, name="outbox")
+project_app = typer.Typer(help="This project's settings: how long recordings are kept.")
+app.add_typer(project_app, name="project")
 app.add_typer(sim_app, name="sim")
 
 Server = Annotated[
@@ -463,6 +465,83 @@ def _full_id(short: str, rows: list[dict[str, Any]]) -> str:
     return str(matches[0])
 
 
+def _call_id(c: Any, call_id: str) -> str:
+    """A full call id from its start, as `calls list` shows it."""
+    if len(call_id) >= 36:
+        return call_id
+    recent = c.request("GET", "/v1/calls", params={"limit": 200})
+    matches = [x for x in recent if x["id"].startswith(call_id)]
+    if len(matches) != 1:
+        fail(f"'{call_id}' matches {len(matches)} recent calls; give more of the id")
+    return str(matches[0]["id"])
+
+
+@calls_app.command("recording")
+def call_recording(
+    call_id: Annotated[str, typer.Argument(help="Call id, or its start as shown by calls list.")],
+    delete: Annotated[
+        bool, typer.Option("--delete", help="Delete the recording now, before retention ends.")
+    ] = False,
+    server: Server = DEFAULT_SERVER,
+    as_json: Json = False,
+) -> None:
+    """A call's recording and a download link that expires; or delete it."""
+    with connect(server) as c:
+        try:
+            call_id = _call_id(c, call_id)
+            if delete:
+                c.request("DELETE", f"/v1/calls/{call_id}/recording")
+            rec = c.request("GET", f"/v1/calls/{call_id}/recording")
+        except ApiError as e:
+            fail(str(e))
+    lines = [f"recording {rec['status']}"]
+    if rec.get("error"):
+        lines[0] += f": {rec['error']}"
+    if rec.get("duration_ms"):
+        lines.append(f"duration {rec['duration_ms'] / 1000:.0f} s, {rec['size_bytes'] or 0} bytes")
+    if rec.get("delete_after"):
+        lines.append(f"kept until {rec['delete_after']}")
+    if rec.get("url"):
+        lines.append(f"download (until {rec['url_expires_at']}):\n{rec['url']}")
+    emit(rec, "\n".join(lines), as_json)
+
+
+@project_app.command("show")
+def show_project(server: Server = DEFAULT_SERVER, as_json: Json = False) -> None:
+    """The project's settings."""
+    with connect(server) as c:
+        try:
+            project = c.request("GET", "/v1/project")
+        except ApiError as e:
+            fail(str(e))
+    default = " (the deployment default)" if project["recording_retention_is_default"] else ""
+    text = f"{project['slug']}: recordings kept {_days(project)}{default}"
+    emit(project, text, as_json)
+
+
+def _days(project: dict[str, Any]) -> str:
+    days = int(project["recording_retention_days"])
+    return f"{days} day" if days == 1 else f"{days} days"
+
+
+@project_app.command("retention")
+def set_retention(
+    days: Annotated[str, typer.Argument(help="Days to keep recordings, or 'default'.")],
+    server: Server = DEFAULT_SERVER,
+    as_json: Json = False,
+) -> None:
+    """Set how long recordings are kept. Shortening it deletes older ones at the next sweep."""
+    if days != "default" and not days.isdigit():
+        fail("give a number of days, or 'default'")
+    value = None if days == "default" else int(days)
+    with connect(server) as c:
+        try:
+            project = c.request("PATCH", "/v1/project", json={"recording_retention_days": value})
+        except ApiError as e:
+            fail(str(e))
+    emit(project, f"recordings kept {_days(project)}", as_json)
+
+
 @calls_app.command("show")
 def show_call(
     call_id: Annotated[str, typer.Argument(help="Call id, or its start as shown by calls list.")],
@@ -472,12 +551,7 @@ def show_call(
     """A call's details and transcript."""
     with connect(server) as c:
         try:
-            if len(call_id) < 36:
-                recent = c.request("GET", "/v1/calls", params={"limit": 200})
-                matches = [x for x in recent if x["id"].startswith(call_id)]
-                if len(matches) != 1:
-                    fail(f"'{call_id}' matches {len(matches)} recent calls; give more of the id")
-                call_id = matches[0]["id"]
+            call_id = _call_id(c, call_id)
             call = c.request("GET", f"/v1/calls/{call_id}")
             transcript = c.request("GET", f"/v1/calls/{call_id}/transcript")
             try:

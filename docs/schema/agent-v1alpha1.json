@@ -26,6 +26,9 @@
         "post_call": {
           "$ref": "#/$defs/PostCall"
         },
+        "recording": {
+          "$ref": "#/$defs/Recording"
+        },
         "templates": {
           "description": "Messages for follow-ups, by name, locale and channel.",
           "patternProperties": {
@@ -695,6 +698,20 @@
         "provider"
       ],
       "title": "ProviderRef",
+      "type": "object"
+    },
+    "Recording": {
+      "additionalProperties": false,
+      "description": "Record calls (#27): both sides mixed into one audio file, kept for the project's\nretention period. The greeting must say the call is recorded (ADR-0013).",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "Record every call this agent handles.",
+          "title": "Enabled",
+          "type": "boolean"
+        }
+      },
+      "title": "Recording",
       "type": "object"
     },
     "ScheduleCall": {

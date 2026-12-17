@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import deque
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -11,6 +12,8 @@ from ringbridge_core.spec.models import AgentSpec, TemplateText
 from ringbridge_core.spec.templates import TEMPLATE_VARIABLES, placeholders
 from ringbridge_core.spec.tools import BUILTIN_TOOLS, SIDE_EFFECT_TOOLS, TOOL_CONNECTOR
 
+# A greeting that says the call is recorded: English, Hindi and Malayalam spellings.
+_SAYS_RECORDED = re.compile(r"record|रिकॉर्ड|रेकॉर्ड|റെക്കോർഡ്|റിക്കോർഡ്", re.IGNORECASE)
 # Names a follow-up `when` expression may use besides the agent's own outcome fields.
 FOLLOW_UP_VARIABLES = frozenset({"attempt", "direction", "duration_s"})
 _KNOWN_TOOLS = ", ".join(sorted(BUILTIN_TOOLS))
@@ -40,6 +43,11 @@ def check(agent: AgentSpec) -> list[Issue]:
             (*root, "disclosures", "greeting"),
             "a disclosure greeting is required (say it is an AI assistant and whether the call is "
             "recorded); set unsafe_disable_disclosure: true to opt out",
+        )
+    elif body.recording.enabled and not _SAYS_RECORDED.search(d.greeting):
+        err(
+            (*root, "disclosures", "greeting"),
+            "recording is on, so the greeting must tell the caller the call is recorded",
         )
 
     # ---- language (ADR-0014)

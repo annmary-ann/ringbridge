@@ -24,6 +24,7 @@ On Windows with Smart App Control, use `uv run python -m poethepoet <task>` (see
 | `mailpit` | Mailpit 1.35 | 1025 (SMTP), 8025 (UI) | Catches the email the `smtp` connector sends; nothing leaves the machine ([messaging](messaging.md)) |
 | `jaeger` | Jaeger 2.23 | 16688 (UI), 4321 (OTLP gRPC), 4322 (OTLP HTTP) | Traces |
 | `sip` *(profile `sip`)* | livekit/sip v1.25 | 5060 udp+tcp, 10000–10100/udp | SIP calls: a softphone in development, your own trunk later |
+| `egress` *(profile `recording`)* | livekit/egress v1.12 | | Records calls to `s3` ([recordings](recordings.md)) |
 | `ollama` *(profile `local`)* | ollama 0.13.5 | 11436 | Free local LLM ([providers](providers.md)) |
 | `speech` *(profile `local`)* | Speaches 0.8.3 (CPU) | 8089 | Free local speech-to-text and text-to-speech |
 
