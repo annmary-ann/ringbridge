@@ -15,8 +15,9 @@ runs only after a read-back the caller said yes to (`guardrails.ConfirmGate`). T
 says an action was done unless a tool did it (`claims.ClaimFilter`). Global intents (a person,
 opt-out, "are you a robot?", an emergency) are acted on in code on every turn (`intents`).
 
-`call.end` ends the call. Entering an `action: transfer` node hands off to a person; transfers
-arrive with #26, so for now the agent says a person will call back and ends the call.
+`call.end` ends the call. Entering an `action: transfer` node hands the call to a person
+(`transfer`, #26): warm with a brief or cold, within business hours, and when nobody takes it,
+a message for a call back (`TakeMessageAgent`) or a promise of one.
 """
 
 from __future__ import annotations
@@ -40,18 +41,16 @@ from livekit.agents import (
     llm,
 )
 
-from ringbridge_agent.graph import claims, guardrails, intents, speech
+from ringbridge_agent.graph import claims, guardrails, handoff, intents, speech
 from ringbridge_agent.graph.engine import GraphState, Moved, Refused
 from ringbridge_agent.graph.silence import DEFAULT_SILENCE_S, SilenceWatch
 from ringbridge_agent.graph.tools import ToolOutcome, not_connected, parameters
+from ringbridge_core.connectors.hours import OpeningHours
 from ringbridge_core.spec import AgentSpec
-from ringbridge_core.spec.models import Node, SlotSpec
+from ringbridge_core.spec.models import Node, SlotSpec, TransferConfig
 
 log = logging.getLogger("ringbridge.agent.graph")
 
-HANDOFF_SAY = (
-    "I'll ask someone from the team to call you back as soon as possible. Thank you for calling."
-)
 LIMIT_SAY = "I'm sorry, I'm not able to sort this out right now. Someone will call you back."
 SILENT_SAY = "I can't hear anything, so I'll end the call now. Please call back anytime."
 CONTINUE = (
@@ -115,6 +114,14 @@ class Hooks(Protocol):
         said, and what the runtime did (`handoff`, `end`, `answered`, `told_llm`)."""
         ...
 
+    def handoff(self, mode: str, to: str, result: handoff.Result, brief: str | None) -> None:
+        """A transfer to a person was tried: how it went (#26)."""
+        ...
+
+    def message_taken(self, name: str | None, callback_number: str | None, message: str) -> None:
+        """The caller left a message for a call back."""
+        ...
+
 
 class NoHooks:
     def transition(self, moved: Moved) -> None:
@@ -141,6 +148,12 @@ class NoHooks:
         pass
 
     def intent(self, intent: str, said: str, action: str) -> None:
+        pass
+
+    def handoff(self, mode: str, to: str, result: handoff.Result, brief: str | None) -> None:
+        pass
+
+    def message_taken(self, name: str | None, callback_number: str | None, message: str) -> None:
         pass
 
 
@@ -177,8 +190,13 @@ class GraphRuntime:
         now: Callable[[], datetime] | None = None,
         caller: str | None = None,
         watch_silence: bool = True,
+        transfers: handoff.Handoff | None = None,
     ) -> None:
         self.spec = spec
+        self.transfers = transfers or handoff.NoHandoff()
+        self.said: list[str] = []  # the caller's turns, for the brief
+        # While a message is being taken: what the caller said, kept if they hang up first.
+        self.message_words: list[str] | None = None
         self.caller = caller  # caller ID in E.164, when known
         self.now = now or (lambda: datetime.now(UTC))
         self.tz = ZoneInfo(spec.spec.business.timezone)
@@ -525,6 +543,125 @@ class GraphRuntime:
         self.hooks.transition(moved)
         session.update_agent(self.agent_for(target, chat_ctx=self.history(session)))
 
+    # ---------------------------------------------------------------- handoff
+
+    def start_transfer(self, config: TransferConfig) -> None:
+        """Run `transfer` beside the agent: it waits on telephony and may switch agents."""
+        task = asyncio.create_task(self.transfer(config))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def transfer(self, config: TransferConfig) -> None:
+        """Hand the call to a person, or say why not and fall back (#26)."""
+        session = self._session
+        if session is None:  # pragma: no cover - only reachable through attach()
+            return
+        business = self.spec.spec.business
+        hours = OpeningHours.parse(business.hours, self.tz)
+        brief: str | None = None
+        if (
+            config.hours == "business"
+            and business.hours
+            and not handoff.open_now(hours, self.now())
+        ):
+            result = handoff.Result("after_hours")
+            lead = handoff.after_hours_say(handoff.next_opening(hours, self.now()))
+        elif config.mode == "cold":
+            await self._say(handoff.COLD_SAY)
+            result = await self.transfers.cold(config.to)
+            lead = handoff.FAILED_SAY
+        else:
+            await self._say(handoff.HOLD_SAY)
+            brief = (
+                self.brief()
+                if config.brief
+                else handoff.brief_text(caller=None, details={}, reason=None, said=[])
+            )
+            result = await self.transfers.warm(config.to, brief, config.ring_timeout_s)
+            lead = handoff.FAILED_SAY if result.outcome == "failed" else handoff.NOT_REACHED_SAY
+        self.hooks.handoff(config.mode, config.to, result, brief)
+        if result.outcome == "connected":
+            await self.end("transferred")
+        elif config.fallback == "take_message":
+            session.update_agent(TakeMessageAgent(self, lead, chat_ctx=self.history(session)))
+        else:
+            await self._say(f"{lead} {handoff.CALL_BACK_SAY}")
+            await self.end("handoff_requested")
+
+    def brief(self) -> str:
+        reason = next((m.reason for m in reversed(self.state.history) if m.reason), None)
+        return handoff.brief_text(
+            caller=self.caller, details=self.state.slots, reason=reason, said=self.said
+        )
+
+    async def _say(self, text: str) -> None:
+        if self._session is not None:
+            handle = self._session.say(text, allow_interruptions=False)
+            await handle.wait_for_playout()
+
+    def message_instructions(self) -> str:
+        number = (
+            f"The caller ID is {self.caller} and is used for the call back. Don't read it out "
+            "or ask to confirm it; only if they give another number, pass that one."
+            if self.caller
+            else "There is no caller ID: ask for the number to call back."
+        )
+        return "\n\n".join(
+            [
+                self.spec.spec.persona.strip(),
+                "Nobody from the team could take this call. Take a message so someone calls the "
+                f"caller back: what it's about, and their name if they give it. {number}",
+                "As soon as you know what it's about, call save_message. Don't ask more "
+                "questions than you need. Don't promise a time for the call back. Speak in "
+                "short sentences; this is a phone call.",
+            ]
+        )
+
+    def save_message_tool(self) -> llm.Tool:
+        schema = {
+            "type": "function",
+            "name": "save_message",
+            "description": "Pass the caller's message on to the team, for a call back.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "message": {"type": "string", "description": "What to pass on"},
+                    "name": {"type": "string", "description": "The caller's name"},
+                    "callback_number": {
+                        "type": "string",
+                        "description": "Number to call back, with country code; leave it out "
+                        "to use the caller ID",
+                    },
+                },
+                "required": ["message"],
+                "additionalProperties": False,
+            },
+        }
+
+        async def save_message(raw_arguments: dict[str, Any], context: RunContext[Any]) -> None:
+            message = str(raw_arguments.get("message") or "").strip()
+            if not message:
+                raise ToolError("The message is empty: ask what to pass on.")
+            name = str(raw_arguments.get("name") or "").strip() or self.state.slots.get("name")
+            number = str(raw_arguments.get("callback_number") or "").strip() or self.caller
+            self.message_words = None
+            self.hooks.message_taken(name, number, message)
+            # The goodbye is fixed and the call ends; the LLM isn't asked to reply.
+            self._after_reply(self._goodbye(handoff.MESSAGE_SAVED_SAY, "message_taken"))
+
+        return function_tool(save_message, raw_schema=schema)
+
+    def keep_unsaved_message(self) -> None:
+        """The caller hung up while leaving a message: keep what they said, so it isn't lost."""
+        words, self.message_words = self.message_words, None
+        if words:
+            message = " ".join(words)[:2000]
+            self.hooks.message_taken(self.state.slots.get("name"), self.caller, message)
+
+    async def _goodbye(self, text: str, reason: str) -> None:
+        await self._say(text)
+        await self.end(reason)
+
     def _after_reply(self, then: Any) -> None:
         """Run `then` (a coroutine) once the reply being spoken now has been heard."""
         session = self._session
@@ -575,6 +712,10 @@ class GraphRuntime:
                 return
             self._heard_ids.add(item_id)
         text = getattr(item, "text_content", None) or ""
+        if text.strip():
+            self.said = [*self.said[-9:], text.strip()]
+            if self.message_words is not None:
+                self.message_words.append(text.strip())
         self.gate.caller_said(text)
         self._intent = (found, text) if (found := intents.detect(text)) else None
 
@@ -628,11 +769,8 @@ class NodeAgent(Agent):
 
     async def on_enter(self) -> None:
         node = self.runtime.spec.spec.graph.nodes[self.node_id]
-        if node.action == "transfer":
-            # Transfers arrive with #26. Until then: promise a call back, then hang up.
-            handle = self.session.say(HANDOFF_SAY, allow_interruptions=False)
-            await handle.wait_for_playout()
-            await self.runtime.end("handoff_requested")
+        if node.action == "transfer" and node.transfer is not None:
+            self.runtime.start_transfer(node.transfer)
         elif not self.first:
             # Carry on after the handoff without waiting for the caller, and without greeting
             # again: this agent has the conversation so far.
@@ -663,3 +801,21 @@ async def _words(
     if then is not None:
         async for chunk in then:
             yield chunk
+
+
+class TakeMessageAgent(Agent):
+    """After a transfer that didn't connect: say why, then take a message for a call back."""
+
+    def __init__(self, runtime: GraphRuntime, lead: str, *, chat_ctx: llm.ChatContext) -> None:
+        super().__init__(
+            instructions=runtime.message_instructions(),
+            tools=[runtime.save_message_tool()],
+            id="take_message",
+            chat_ctx=chat_ctx,
+        )
+        self.runtime = runtime
+        self.lead = lead
+
+    async def on_enter(self) -> None:
+        self.runtime.message_words = []
+        self.session.say(f"{self.lead} {handoff.TAKE_MESSAGE_SAY}", allow_interruptions=False)

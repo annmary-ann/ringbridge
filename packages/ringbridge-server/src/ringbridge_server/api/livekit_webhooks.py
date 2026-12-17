@@ -20,8 +20,9 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
-from ringbridge_server import postcall, recordings, webhooks
-from ringbridge_server.api.deps import SessionDep, SettingsDep
+from ringbridge_core.events import STAFF_PREFIX
+from ringbridge_server import callbacks, postcall, recordings, webhooks
+from ringbridge_server.api.deps import SessionDep, SettingsDep, SipDep
 from ringbridge_server.models import Call, CallEvent
 
 router = APIRouter(prefix="/internal/livekit", tags=["internal (LiveKit)"])
@@ -33,7 +34,14 @@ class WebhookResult(BaseModel):
     event: str
     room: str | None
     action: Literal[
-        "closed", "already_closed", "unknown_room", "ignored", "recording", "ready", "failed"
+        "closed",
+        "already_closed",
+        "unknown_room",
+        "ignored",
+        "recording",
+        "ready",
+        "failed",
+        "hung_up",
     ]
 
 
@@ -63,7 +71,7 @@ def _closing_reason(event: api.WebhookEvent) -> str | None:
     responses={401: {"description": "Not signed by this deployment's LiveKit"}},
 )
 async def livekit_webhook(
-    request: Request, session: SessionDep, settings: SettingsDep
+    request: Request, session: SessionDep, settings: SettingsDep, sip: SipDep
 ) -> WebhookResult:
     """LiveKit posts here (configured under `webhook:` in its config). Always answers 200 for a
     valid event, so LiveKit doesn't retry events that need nothing done."""
@@ -75,6 +83,18 @@ async def livekit_webhook(
         room = event.egress_info.room_name or None
         return WebhookResult(event=event.event, room=room, action=action)
     room = event.room.name or None
+    if room is not None and event.event == "participant_left" and event.participant.kind == _SIP:
+        transferred = await session.scalar(
+            select(Call.id).where(Call.livekit_room == room, Call.end_reason == "transferred")
+        )
+        if transferred is not None:
+            # After a warm transfer the caller and the person are alone in the room: when one
+            # hangs up, hang up the other (the agent has already left).
+            await sip.hang_up(room)
+            return WebhookResult(event=event.event, room=room, action="hung_up")
+        if event.participant.identity.startswith(STAFF_PREFIX):
+            # The person's leg of a transfer that didn't connect: the caller is still talking.
+            return WebhookResult(event=event.event, room=room, action="ignored")
     reason = _closing_reason(event)
     if reason is None or room is None:
         return WebhookResult(event=event.event, room=room, action="ignored")
@@ -109,4 +129,5 @@ async def livekit_webhook(
     )
     await webhooks.enqueue_call_ended_by_server(session, call)
     await postcall.schedule(session, call, grace_s=settings.postcall_grace_s)
+    await callbacks.on_call_ended(session, call)
     return WebhookResult(event=event.event, room=room, action="closed")

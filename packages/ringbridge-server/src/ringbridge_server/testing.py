@@ -17,6 +17,7 @@ class InMemorySip:
         self.rule_owner: dict[str, str] = {}
         self.outbound: dict[str, TrunkSpec] = {}
         self.dials: list[dict[str, str]] = []
+        self.hung_up: list[str] = []
         self.fail = False
         self.passwords: list[str | None] = []
         self._next = 0
@@ -87,6 +88,11 @@ class InMemorySip:
         self.rules.clear()
         self.rule_owner.clear()
         self.outbound.clear()
+
+    async def hang_up(self, room: str) -> None:
+        if self.fail:
+            raise ConnectionError("LiveKit unreachable")
+        self.hung_up.append(room)
 
     async def aclose(self) -> None:
         pass

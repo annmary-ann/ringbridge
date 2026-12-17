@@ -50,10 +50,18 @@ CALL_STATUSES = (
     "canceled",
 )
 # Outgoing webhook events (#31). Mirrors ringbridge_core.webhooks.WEBHOOK_EVENT_TYPES.
-WEBHOOK_EVENT_TYPES = ("call.started", "call.ended", "call.analyzed", "booking.created")
+WEBHOOK_EVENT_TYPES = (
+    "call.started",
+    "call.ended",
+    "call.analyzed",
+    "booking.created",
+    "callback.requested",
+)
 OUTBOX_STATUSES = ("pending", "delivered", "dead")
 POST_CALL_STATUSES = ("pending", "done", "failed", "skipped")
 RECORDING_STATUSES = ("starting", "recording", "ready", "failed", "deleted")
+CALLBACK_STATUSES = ("open", "done")
+CALLBACK_REASONS = ("no_answer", "declined", "failed", "after_hours")
 
 # Tables whose rows may never change once written (enforced by trigger in the migrations).
 IMMUTABLE_TABLES = ("agent_versions", "call_events")
@@ -392,3 +400,27 @@ class Recording(Base):
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created_at()
+
+
+class Callback(Base):
+    """A person should call the caller back: the handoff didn't connect (#26). One per call."""
+
+    __tablename__ = "callbacks"
+    __table_args__ = (
+        CheckConstraint(_in("status", CALLBACK_STATUSES), name="status"),
+        CheckConstraint(_in("reason", CALLBACK_REASONS), name="reason"),
+        Index("ix_callbacks_status_created_at", "status", "created_at"),
+    )
+
+    call_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("calls.id", ondelete="CASCADE"), primary_key=True
+    )
+    project_id: Mapped[uuid.UUID] = _project_fk()
+    status: Mapped[str] = mapped_column(String(8), server_default="open")
+    reason: Mapped[str] = mapped_column(String(16))
+    name: Mapped[str | None] = mapped_column(String(200))
+    callback_number: Mapped[str | None] = mapped_column(String(32))
+    message: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created_at()
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

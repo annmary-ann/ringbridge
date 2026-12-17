@@ -119,7 +119,10 @@ checks the signature. A call still open when its room finishes (`room_finished`)
 caller leaves (`participant_left`), is closed: `completed` if it was answered, `canceled` if not,
 with the reason `room_finished` or `caller_left`. A `call.ended` event is added to the call's
 history. If the worker already ended the call, the webhook changes nothing; a late `call.ended`
-from the worker doesn't change a call the webhook closed. The dev stack's LiveKit is configured
+from the worker doesn't change a call the webhook closed. After a warm transfer
+([handoff.md](handoff.md)) the call is already `transferred` and the agent has left: the first
+SIP participant to leave ends the room for the other side too. The person's leg
+(`ringbridge-staff-*`) leaving never closes a call. The dev stack's LiveKit is configured
 to post there (`deploy/compose/livekit.yaml`); in production, add the same `webhook:` block with
 your server's URL.
 
@@ -132,6 +135,8 @@ your server's URL.
 - `GET /v1/calls/{id}/recording`: the recording's status and an expiring download link;
   `DELETE` deletes it now ([recordings.md](recordings.md)). `GET`/`PATCH /v1/project` reads and
   sets how long recordings are kept.
+- `GET /v1/callbacks?status=open|done|all` and `POST /v1/callbacks/{call_id}/done`: callers to
+  ring back after a transfer nobody took ([handoff.md](handoff.md)).
 - `GET /v1/calls/{id}/transcript`: speaker, text and milliseconds since the call started for
   each turn, plus `complete` once the call has ended. `?format=text` gives plain text:
 
@@ -186,7 +191,8 @@ trunks and adding, moving or removing numbers updates LiveKit straight away.
 The decision is stored on the call, so asking again for the same room returns the same answer.
 Rebinding or pinning a number (`PATCH /v1/phone-numbers/{id}` with `agent_id` or
 `pinned_version`) applies to the next call; nothing restarts. Each number's current route is shown
-in `GET /v1/phone-numbers`. `caller.contact` is always `null` until contacts arrive (#35).
+in `GET /v1/phone-numbers`. An answered route also names the LiveKit outbound trunk and caller
+ID that a warm transfer dials through (`transfer`), when the number's trunk can place calls. `caller.contact` is always `null` until contacts arrive (#35).
 
 ## The outbox: side effects after a call
 
@@ -259,6 +265,7 @@ answers 503.
 | `call_events` | Append-only (`UPDATE` rejected); unique `(call_id, event_id)` makes ingestion idempotent |
 | `webhook_endpoints` | Delivery URL, write-only signing secret and event subscriptions per destination |
 | `post_call_runs` | One per ended call: `status` (`pending`, `done`, `failed`, `skipped`), the validated `outcome` or the `problems`, attempts and `next_attempt_at` (also the lease) |
+| `callbacks` | One per call whose transfer nobody took: `reason`, `status` (`open`, `done`), name, number and message ([handoff.md](handoff.md)) |
 | `outbox` | One row per side effect: a webhook delivery (envelope, snapshotted URL and secret) or a connector call (agent version and arguments); `idem_key`, attempts, `next_attempt_at` (also the claim's lease), dead-lettered after the attempt limit |
 
 Every tenant table has `project_id`. Row-level security on it arrives with #46; until then all

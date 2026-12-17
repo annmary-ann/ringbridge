@@ -44,6 +44,8 @@ number then reaches your own agent.
 | `calls list [--limit]` | Recent calls |
 | `calls show ID` | A call's details, transcript and post-call outcome; the short id from `calls list` works |
 | `calls recording ID [--delete]` | A call's recording and a download link that expires; or delete it now ([recordings](recordings.md)) |
+| `callbacks list [--all]` | Callers to ring back: transfers nobody took, with their messages ([handoff](handoff.md)) |
+| `callbacks done ID` | Mark a callback done; the short id works |
 | `project show` | This project's settings |
 | `project retention DAYS\|default` | How long recordings are kept |
 | `outbox list [--dead] [--limit]` | Webhooks, CRM updates and messages waiting to go out, sent, or given up on, with the last error |

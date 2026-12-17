@@ -69,6 +69,9 @@ The LLM proposes; the runtime decides:
 | A spec tool (`calendar.book`, `crm.lookup_contact`, ...) | Calls the connector the spec names (see [Tools in a call](#tools-in-a-call)). A tool whose connector isn't configured, or failed to start, answers that it is not connected, so the agent doesn't claim it was done |
 | `call.end` | Ends the call |
 
+A node with `action: transfer` isn't run by the LLM: the runtime hands the call to a person,
+briefs them, and takes a message if nobody answers ([handoff](handoff.md)).
+
 Only the current node's tools are offered, so a booking tool can't be called from triage.
 Transitions and tool calls are reported as call events, and every turn carries the node it
 happened in.

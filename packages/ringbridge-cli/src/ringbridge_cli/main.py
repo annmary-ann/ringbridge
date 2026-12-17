@@ -53,6 +53,10 @@ outbox_app = typer.Typer(
 )
 app.add_typer(outbox_app, name="outbox")
 project_app = typer.Typer(help="This project's settings: how long recordings are kept.")
+callbacks_app = typer.Typer(
+    help="Callers to call back: handoffs nobody took, with their messages.", no_args_is_help=True
+)
+app.add_typer(callbacks_app, name="callbacks")
 app.add_typer(project_app, name="project")
 app.add_typer(sim_app, name="sim")
 
@@ -474,6 +478,55 @@ def _call_id(c: Any, call_id: str) -> str:
     if len(matches) != 1:
         fail(f"'{call_id}' matches {len(matches)} recent calls; give more of the id")
     return str(matches[0]["id"])
+
+
+@callbacks_app.command("list")
+def list_callbacks(
+    show_all: Annotated[bool, typer.Option("--all", help="Done ones too.")] = False,
+    server: Server = DEFAULT_SERVER,
+    as_json: Json = False,
+) -> None:
+    """Open callbacks, newest first."""
+    params = {"status": "all" if show_all else "open"}
+    with connect(server) as c:
+        try:
+            rows = c.request("GET", "/v1/callbacks", params=params)
+        except ApiError as e:
+            fail(str(e))
+    if not rows:
+        emit(rows, "no callbacks" if show_all else "no open callbacks", as_json)
+        return
+    lines = []
+    for r in rows:
+        who = f"{r['name']} " if r["name"] else ""
+        what = r["message"] or "(no message)"
+        done = "  [done]" if r["status"] == "done" else ""
+        lines.append(
+            f"{r['call_id'][:8]}  {r['created_at'][:16]}  {who}{r['callback_number'] or '-'}  "
+            f"{r['reason']}: {what}{done}"
+        )
+    emit(rows, "\n".join(lines), as_json)
+
+
+@callbacks_app.command("done")
+def callback_done(
+    call_id: Annotated[str, typer.Argument(help="Call id, or its start as callbacks list shows")],
+    server: Server = DEFAULT_SERVER,
+    as_json: Json = False,
+) -> None:
+    """Mark a callback done: someone called back."""
+    with connect(server) as c:
+        try:
+            if len(call_id) < 36:
+                rows = c.request("GET", "/v1/callbacks", params={"status": "all", "limit": 500})
+                matches = [r["call_id"] for r in rows if r["call_id"].startswith(call_id)]
+                if len(matches) != 1:
+                    fail(f"'{call_id}' matches {len(matches)} callbacks; give more of the id")
+                call_id = matches[0]
+            row = c.request("POST", f"/v1/callbacks/{call_id}/done")
+        except ApiError as e:
+            fail(str(e))
+    emit(row, f"callback {row['call_id'][:8]} done", as_json)
 
 
 @calls_app.command("recording")

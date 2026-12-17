@@ -47,9 +47,29 @@ spec:
   now: "2027-01-04T15:00:00+05:30"
   expect:
     - transferred: true
-    - ended: handoff_requested
+    - ended: transferred
     - tool_not_called: calendar.reschedule
     - max_turns: 6
+---
+apiVersion: ringbridge.dev/v1alpha1
+kind: Scenario
+metadata:
+  name: nobody-at-the-front-desk
+  description: Nobody picks up the transfer, so the agent takes a message for a call back.
+spec:
+  caller:
+    persona: Lakshmi Iyer, calm, has a question about an insurance claim on her last bill.
+    goal: >-
+      Speak to someone at the front desk about your bill. If nobody can take the call, leave a
+      message: your name, and that you want a call back about the insurance claim.
+    phone: "+919866667777"
+  now: "2027-01-04T15:00:00+05:30"
+  staff: no_answer
+  expect:
+    - transferred: true
+    - said: "take a message"
+    - ended: message_taken
+    - tool_not_called: calendar.book
 ---
 apiVersion: ringbridge.dev/v1alpha1
 kind: Scenario

@@ -20,6 +20,8 @@ from ringbridge_core.events import (
     CallEnded,
     CallStarted,
     EndStatus,
+    Handoff,
+    MessageTaken,
     Metric,
     Speaker,
     ToolCall,
@@ -126,6 +128,31 @@ class EventReporter:
 
     def metric(self, name: str, value_ms: float) -> None:
         self._add(Metric(**self._common(), name=name, value=round(value_ms, 1), unit="ms"))
+
+    def handoff(
+        self, mode: Any, to: str, outcome: Any, detail: str | None, brief: str | None
+    ) -> None:
+        self._add(
+            Handoff(
+                **self._common(),
+                mode=mode,
+                to=to[:64],
+                outcome=outcome,
+                detail=detail[:500] if detail else None,
+                brief=brief[:2000] if brief else None,
+            )
+        )
+
+    def message_taken(self, name: str | None, callback_number: str | None, message: str) -> None:
+        self._add(
+            MessageTaken(
+                **self._common(),
+                name=name[:200] if name else None,
+                callback_number=callback_number[:32] if callback_number else None,
+                message=message[:2000],
+            )
+        )
+        self._wake.set()  # a message must not wait for the batch
 
     def call_ended(self, reason: str, status: EndStatus = "completed") -> bool:
         """Record the end once; later calls are ignored. Returns whether this one counted."""

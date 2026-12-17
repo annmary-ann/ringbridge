@@ -199,7 +199,7 @@ def test_confirmation_needs_a_confirming_question_and_a_yes(agent: AgentSpec) ->
 
 
 def test_transferred_disclosure_and_reached(agent: AgentSpec) -> None:
-    handed_off = run(Ended("agent", "handoff_requested"), visited={"triage", "handoff"})
+    handed_off = run(Ended("agent", "transferred"), visited={"triage", "handoff"})
     assert check(agent, handed_off, transferred=True)[0]
     assert not check(agent, handed_off, transferred=False)[0]
     assert check(agent, run(agent_says(GREETING, "triage")), disclosure_spoken=True)[0]
