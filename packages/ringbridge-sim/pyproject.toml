@@ -18,7 +18,7 @@ dependencies = [
     "livekit>=1.2",
     "livekit-api>=1.2",
     "numpy>=2",
-    "pyyaml>=6.0",
+    "pyyaml>=6.0.5",
     "ringbridge-core",
     "ringbridge-agent",
 ]

@@ -16,7 +16,7 @@ classifiers = [
 dependencies = [
     "httpx>=0.29.0",
     "jsonschema>=4.23",
-    "livekit-agents[openai,silero]==1.9.1",
+    "livekit-agents[openai,silero]==1.9.3",
     "opentelemetry-exporter-otlp-proto-http>=1.29",
     "opentelemetry-sdk>=1.29",
     # Built-in connectors (the fake one included), so specs that name them work in calls.
