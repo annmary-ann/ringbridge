@@ -38,6 +38,7 @@ from pydantic import (
 )
 
 from ringbridge_core.spec import BUILTIN_TOOLS, AgentSpec
+from ringbridge_sim.rubric import CRITERIA, Criterion
 
 API_VERSION = "ringbridge.dev/v1alpha1"
 
@@ -147,7 +148,16 @@ class ScenarioBody(_Strict):
         "connected", description="How a transfer to a person goes in this simulation"
     )
     pass_rate: float = Field(1.0, ge=0, le=1, description="Share of seeds that must pass")
+    judge: bool | list[Criterion] = Field(
+        True,
+        description="With a judge: every criterion of the rubric (true), only these, or none",
+    )
     expect: list[Expect] = Field(min_length=1)
+
+    def criteria(self) -> list[Criterion]:
+        if self.judge is True:
+            return list(CRITERIA)
+        return list(self.judge) if self.judge else []
 
     @field_validator("seeds")
     @classmethod

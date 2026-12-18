@@ -716,6 +716,23 @@ def sim_run(
         Path | None,
         typer.Option(help="Append each run as a JSON line as it finishes; kept if the suite dies."),
     ] = None,
+    judge: Annotated[bool, typer.Option(help="Also judge each call on the rubric.")] = False,
+    judge_model: Annotated[str, typer.Option(help="Chat model that judges.")] = (
+        "qwen3:4b-instruct"
+    ),
+    judge_url: Annotated[
+        str | None, typer.Option(help="OpenAI-compatible API for the judge. Default: Ollama.")
+    ] = None,
+    judge_api_key_env: Annotated[
+        str | None, typer.Option(help="Environment variable holding the judge API's key.")
+    ] = None,
+    judge_version: Annotated[str, typer.Option(help="Judge prompts version.")] = "v1",
+    judge_min_rate: Annotated[
+        float, typer.Option(help="Each criterion's pass rate over all runs must reach this.")
+    ] = 0.9,
+    max_tokens: Annotated[
+        int | None, typer.Option(help="Cost cap: no run starts once this many tokens are spent.")
+    ] = None,
 ) -> None:
     """Run scenarios in text mode: an LLM plays each caller against the agent's graph and
     connectors. Exits 1 if a scenario misses its pass rate (docs/simulation.md)."""
@@ -738,6 +755,13 @@ def sim_run(
             out=out,
             markdown=markdown,
             log=log,
+            judge=judge,
+            judge_model=judge_model,
+            judge_url=judge_url,
+            judge_api_key_env=judge_api_key_env,
+            judge_version=judge_version,
+            judge_min_rate=judge_min_rate,
+            max_tokens=max_tokens,
         )
     )
     if code:

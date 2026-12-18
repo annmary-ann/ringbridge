@@ -194,6 +194,7 @@ class OpenAICompatibleCaller:
     ) -> None:
         self.model = model
         self.temperature = temperature
+        self.usage = Usage()
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._http = httpx.AsyncClient(
             base_url=base_url.rstrip("/"), timeout=timeout_s, headers=headers, transport=transport
@@ -211,7 +212,9 @@ class OpenAICompatibleCaller:
             },
         )
         r.raise_for_status()
-        text = str(r.json()["choices"][0]["message"]["content"] or "")
+        data = r.json()
+        self.usage.tokens += int((data.get("usage") or {}).get("total_tokens") or 0)
+        text = str(data["choices"][0]["message"]["content"] or "")
         return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
 
     async def aclose(self) -> None:
@@ -283,6 +286,26 @@ async def _settled(
         await asyncio.sleep(0.2)
 
 
+@dataclass
+class Usage:
+    """Tokens spent, as the API reports them."""
+
+    tokens: int = 0
+
+
+def _llm_tokens(session: Any) -> int:
+    """Input and output tokens of every LLM in the session (LiveKit's usage collector)."""
+    try:
+        usage = session.usage.model_usage
+    except Exception:  # an older LiveKit, or a session that never started
+        return 0
+    return sum(
+        int(getattr(u, "input_tokens", 0) or 0) + int(getattr(u, "output_tokens", 0) or 0)
+        for u in usage
+        if getattr(u, "type", "") == "llm_usage"
+    )
+
+
 # ---------------------------------------------------------------- one run
 
 
@@ -294,6 +317,7 @@ class Run:
     visited: set[str]
     duration_s: float
     error: str | None = None
+    tokens: int = 0  # the agent's LLM, as LiveKit counted them
 
 
 class _Hooks:
@@ -446,6 +470,7 @@ async def run_one(
         with contextlib.suppress(Exception):
             await tools.aclose()
     return Run(
+        tokens=_llm_tokens(session),
         scenario=scenario.name,
         seed=seed,
         transcript=transcript,

@@ -51,7 +51,7 @@ number then reaches your own agent.
 | `outbox list [--dead] [--limit]` | Webhooks, CRM updates and messages waiting to go out, sent, or given up on, with the last error |
 | `outbox replay [IDS...]` | Send dead rows again (these, or all of them). They keep their idempotency keys, so nothing is done twice |
 | `connectors list` | Connectors installed here, built-in and third-party, and the kinds each backs ([connectors](connectors/README.md)) |
-| `sim run AGENT SCENARIOS [--seeds] [--only] [--out] [--markdown] ...` | Run scenarios against an agent in text mode, with an LLM playing each caller; exits 1 if a scenario misses its pass rate. Needs `ringbridge-cli[sim]` ([simulation](simulation.md)) |
+| `sim run AGENT SCENARIOS [--seeds] [--only] [--judge] [--max-tokens] [--out] [--markdown] ...` | Run scenarios against an agent in text mode, with an LLM playing each caller and, with `--judge`, another grading each call on a rubric; exits 1 if a scenario or a rubric criterion misses its pass rate. Needs `ringbridge-cli[sim]` ([simulation](simulation.md)) |
 
 ## Outbound test calls
 
