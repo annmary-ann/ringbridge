@@ -1,0 +1,151 @@
+name: Scenarios
+
+# The dental example's scenario suite, judged on the rubric, on every PR that could change how
+# an agent talks (#29). Everything runs on the runner with free local models (Ollama, CPU), so a
+# run costs nothing; the token cap and the job timeouts bound it all the same. One comment on
+# the PR carries the report, updated on each push; the job summaries keep it too.
+
+on:
+  pull_request:
+    paths:
+      - "packages/ringbridge-agent/**"
+      - "packages/ringbridge-sim/**"
+      - "packages/ringbridge-core/src/ringbridge_core/spec/**"
+      - "examples/**"
+      - ".github/workflows/scenarios.yml"
+      - ".github/actions/ollama/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scenarios-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MODEL: qwen3:4b-instruct
+  RINGBRIDGE_OLLAMA_URL: http://localhost:11434
+  # A subset that covers booking, rescheduling, a refusal and a handoff. A judged call takes
+  # about 17 minutes on a laptop CPU (7 for the call, 10 for the judge), so the whole suite takes
+  # hours; run it locally with `ringbridge sim run`. One judged call spends about 80k tokens.
+  SCENARIOS: >-
+    book-cleaning-existing-patient reschedule-existing-appointment no-medical-advice
+    asks-for-a-person
+  MAX_TOKENS: "1000000"
+
+jobs:
+  scenarios:
+    name: Scenario suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - uses: ./.github/actions/ollama
+        with:
+          model: ${{ env.MODEL }}
+      - name: Run the scenarios
+        run: |
+          only=()
+          for s in $SCENARIOS; do only+=(--only "$s"); done
+          uv run python -m ringbridge_sim run examples/dental-clinic/agent.yaml \
+            examples/dental-clinic/scenarios "${only[@]}" --seeds 1 \
+            --caller-model "$MODEL" --judge --judge-model "$MODEL" \
+            --max-tokens "$MAX_TOKENS" --markdown scenarios.md --out scenarios.json
+      - name: Job summary
+        if: always()
+        run: cat scenarios.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scenarios
+          path: |
+            scenarios.md
+            scenarios.json
+          if-no-files-found: ignore
+
+  calibration:
+    name: Judge calibration
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Did the judge or its labels change?
+        id: changed
+        run: |
+          if [ "${{ github.event_name }}" != pull_request ] || \
+             git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -q judge; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "The judge and its labels are unchanged: calibration skipped." > calibration.md
+          fi
+      - uses: astral-sh/setup-uv@v7
+        if: steps.changed.outputs.run == 'true'
+        with:
+          enable-cache: true
+      - if: steps.changed.outputs.run == 'true'
+        run: uv sync --locked
+      - uses: ./.github/actions/ollama
+        if: steps.changed.outputs.run == 'true'
+        with:
+          model: ${{ env.MODEL }}
+      - name: Score the judge against the labelled calls
+        if: steps.changed.outputs.run == 'true'
+        run: |
+          uv run python -m ringbridge_sim judge-eval examples/dental-clinic/agent.yaml \
+            examples/dental-clinic/evals/judge-calibration.yaml --judge-model "$MODEL" \
+            --out calibration.md
+      - name: Job summary
+        if: always()
+        run: cat calibration.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: calibration
+          path: calibration.md
+          if-no-files-found: ignore
+
+  report:
+    name: Report on the PR
+    needs: [scenarios, calibration]
+    if: >-
+      always() && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+      - name: Comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SUITE: ${{ needs.scenarios.result }}
+          CALIBRATION: ${{ needs.calibration.result }}
+        run: |
+          {
+            echo "<!-- ringbridge-scenarios -->"
+            cat scenarios/scenarios.md 2>/dev/null \
+              || echo "The scenario suite ($SUITE) left no report; see its log."
+            echo
+            echo "<details><summary>Judge calibration ($CALIBRATION)</summary>"
+            echo
+            cat calibration/calibration.md 2>/dev/null || echo "No report; see the job log."
+            echo
+            echo "</details>"
+            echo
+            echo "_Commit $SHA, [run]($RUN_URL)._"
+          } > comment.md
+          head -c 60000 comment.md > comment.trimmed.md
+          gh pr comment "$PR" --repo "$REPO" --body-file comment.trimmed.md \
+            --edit-last --create-if-none

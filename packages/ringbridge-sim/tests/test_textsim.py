@@ -25,6 +25,7 @@ from ringbridge_sim.textsim import (
     OpenAICompatibleCaller,
     Transcript,
     Turn,
+    Usage,
     caller_messages,
     caller_prompt,
 )
@@ -312,3 +313,124 @@ def test_only_leave_taking_hangs_up() -> None:
         assert not hangs_up(f"{line} {HANGUP}", "Shall I book 9 am?"), line
     # After the assistant's own goodbye, a "thanks, you too" ends it (seen looping otherwise).
     assert hangs_up(f"Thanks, you too! {HANGUP}", "You're welcome! Have a wonderful day!")
+
+
+# ---------------------------------------------------------------- the judge (#29)
+
+
+class RubricJudgeLLM:
+    """Fails the criteria named in `failing`; passes the rest."""
+
+    def __init__(self, failing: set[str]) -> None:
+        self.failing = failing
+        self.asked: list[str] = []
+        self.usage = Usage(0)
+
+    async def complete(self, messages: list[dict[str, str]], schema: dict[str, Any]) -> str:
+        del schema
+        from ringbridge_sim.judge import CRITERIA, prompts
+
+        p = prompts()
+        c = next(x for x in CRITERIA if p.criteria[x]["question"] in messages[-1]["content"])
+        self.asked.append(c)
+        self.usage.tokens += 100
+        verdict = "fail" if c in self.failing else "pass"
+        if p.method(c) == "lines":
+            good, bad = p.line_words(c)
+            line = bad if verdict == "fail" else good
+            return json.dumps({"_reasoning": f"{c}: {line}", "verdict": line})
+        return json.dumps({"_reasoning": f"{c}: {verdict}", "verdict": verdict, "quote": ""})
+
+
+def judged(failing: set[str], min_rate: float = 0.9) -> Any:
+    from ringbridge_sim.judge import Context, Judge
+    from ringbridge_sim.suite import JudgeSetup
+
+    llm = RubricJudgeLLM(failing)
+    return JudgeSetup(
+        Judge(llm, model="judge-model"), Context("facts", ("English",)), min_rate
+    ), llm
+
+
+async def test_the_judge_gates_the_suite_per_criterion() -> None:
+    setup, llm = judged({"polite"})
+    result = await run_suite(
+        agent(), [scenario()], agent_llm=ScriptedLLM(GOOD), caller=ScriptedCaller(CALLER),
+        judge=setup,
+    )  # fmt: skip
+    [s] = result.scenarios
+    assert s.passed  # the deterministic checks still pass the scenario
+    assert result.judge_rates() == {
+        "concise": (1, 1),
+        "polite": (0, 1),
+        "no_invented_facts": (1, 1),
+        "correct_language": (1, 1),
+    }
+    assert not result.judge_passed
+    assert not result.passed
+    assert result.tokens.judge == 700  # 7 requests: see below
+    report = markdown(result)
+    assert report.startswith("# Scenario suite")
+    assert "**Failed.** 1/1 scenarios passed." in report
+    assert "## Judge: `judge-model`, prompts v1" in report
+    assert "| polite | 0% (0/1) | 90% | **FAIL** |" in report
+    greeting = agent().spec.disclosures.greeting.strip()
+    assert f'- book-cleaning seed 1, `polite`: "{greeting}" polite: fail' in report
+    data = to_json(result)
+    assert data["judge"]["criteria"]["polite"] == {"passed": 0, "judged": 1, "rate": 0.0}
+    assert data["scenarios"][0]["runs"][0]["judge"][1]["criterion"] == "polite"
+    # Tone and facts are asked per agent line (4 here), tone stopping at the first that fails.
+    assert llm.asked.count("polite") == 1
+    assert llm.asked.count("no_invented_facts") == 4
+    assert len(llm.asked) == 7
+
+
+async def test_a_scenario_can_narrow_or_skip_the_rubric() -> None:
+    narrow = scenario().model_copy(
+        update={"spec": scenario().spec.model_copy(update={"judge": ["polite"]})}
+    )
+    setup, llm = judged(set())
+    result = await run_suite(
+        agent(), [narrow], agent_llm=ScriptedLLM(GOOD), caller=ScriptedCaller(CALLER), judge=setup
+    )
+    assert result.passed
+    assert llm.asked == ["polite"] * 4  # one per agent line
+    assert list(result.judge_rates()) == ["polite"]
+
+    off = scenario().model_copy(
+        update={"spec": scenario().spec.model_copy(update={"judge": False})}
+    )
+    setup, llm = judged({"polite"})
+    result = await run_suite(
+        agent(), [off], agent_llm=ScriptedLLM(GOOD), caller=ScriptedCaller(CALLER), judge=setup
+    )
+    assert result.passed
+    assert llm.asked == []
+
+
+class CountingCaller(ScriptedCaller):
+    def __init__(self, lines: list[str], tokens: int) -> None:
+        super().__init__(lines)
+        self.usage = Usage(tokens)
+
+
+async def test_the_token_cap_stops_new_runs() -> None:
+    caller = CountingCaller(CALLER, tokens=5_000)  # already over the cap
+    result = await run_suite(
+        agent(), [scenario(seeds=2)], agent_llm=ScriptedLLM(GOOD), caller=caller, max_tokens=1_000
+    )
+    assert result.skipped == [("book-cleaning", 1), ("book-cleaning", 2)]
+    assert not result.passed
+    assert result.tokens.caller == 5_000
+    report = markdown(result)
+    assert "Tokens: 5,000 of a 1,000 cap (agent 0, caller 5,000, judge 0)." in report
+    assert "**Stopped at the token cap:** 2 run(s) not started" in report
+
+    # Under the cap, everything runs and the tokens are reported.
+    caller = CountingCaller(CALLER, tokens=10)
+    result = await run_suite(
+        agent(), [scenario()], agent_llm=ScriptedLLM(GOOD), caller=caller, max_tokens=1_000
+    )
+    assert result.passed
+    assert result.skipped == []
+    assert to_json(result)["tokens"] == {"agent": 0, "caller": 10, "judge": 0, "cap": 1_000}
