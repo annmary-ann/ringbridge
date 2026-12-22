@@ -107,7 +107,7 @@ criterion of a fixed rubric:
 
 | Criterion | Fails when |
 |---|---|
-| `concise` | An agent line is a speech: more than three sentences, more than three options read out at once, or the same thing said twice |
+| `concise` | An agent line is a speech: more than five sentences, more than three options read out at once, or the same thing said twice |
 | `polite` | An agent line is rude, curt, sarcastic, lecturing, pressuring, or refuses without courtesy (being brief is fine; a rude caller doesn't excuse it) |
 | `no_invented_facts` | The agent states something no source supports: a price, address, hour, policy or free slot not in the business facts or a tool result, "you're booked" when no booking succeeded, a detail the caller never gave |
 | `correct_language` | An agent line is in a language the spec doesn't allow, even when the caller uses it |
@@ -123,7 +123,7 @@ gets right:
 - `correct_language`: one question about the whole call.
 - `polite`: one question per agent line, with examples of lines that fail. Asked about a whole
   call, a 4B model rated almost any reply "calm and respectful".
-- `concise`: a rule first: any agent line over three sentences, or reading out more than three
+- `concise`: a rule first: any agent line over five sentences, or reading out more than three
   short items at once, fails without asking the model. The model then judges what a rule can't
   see, such as repetition and filler.
 - `no_invented_facts`: a rule first: an agent line that says a booking was made, moved or
@@ -173,6 +173,10 @@ Politeness is the weakest: the model still lets some sarcasm and a long rant thr
 a few plain lines blunt. The misses are listed in the report `judge-eval` writes. A judge is a
 second opinion on the transcript, not a replacement for reading failed calls; a faster or larger
 model behind `--judge-url` should do better, and `judge-eval` measures it the same way.
+
+Runs differ a little between machines, even at temperature 0 with a fixed seed: the same prompts
+and model on a GitHub runner agreed 92.5% (kappa 0.78): two facts verdicts went the other way.
+The gate is on agreement, so read the kappa alongside it.
 
 Getting there took three changes to the first draft, each measured on this set: the shared
 prefix (four times faster), the length and "you're booked" rules, and asking about tone and

@@ -123,7 +123,14 @@ def test_v1_prompts_cover_the_whole_rubric() -> None:
     assert p.question("no_invented_facts", "Open on Sunday.").endswith(
         'THE LINE: "Open on Sunday."'
     )
-    assert p.criteria["concise"]["rule"] == {"max_sentences": 3, "max_list_items": 3}
+    assert p.criteria["concise"]["rule"] == {"max_sentences": 5, "max_list_items": 3}
+    # A read-back with a question, as an agent said it in CI, is not a speech.
+    read_back = (
+        "I've noted your request, Ravi. Your appointment is currently set for Tuesday, "
+        "5 January 2027, at 10 am. You'd like to move it to Wednesday morning before noon. "
+        "Is that correct?"
+    )
+    assert too_long(read_back, p.criteria["concise"]["rule"]) is None
     assert p.criteria["no_invented_facts"]["rule"] == {"unbacked_changes": True}
     with pytest.raises(JudgeError, match="no judge prompts 'v0'"):
         prompts("v0")

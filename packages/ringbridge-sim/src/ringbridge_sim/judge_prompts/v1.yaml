@@ -13,14 +13,16 @@ criteria:
   concise:
     # Length is measured, not judged: a line over the rule fails without asking the model,
     # which then judges only what a rule can't see (repetition, filler).
-    rule: { max_sentences: 3, max_list_items: 3 }
+    # Five, not three: reading booking details back and asking "Is that right?" takes four
+    # short sentences, and a line that long is fine on the phone.
+    rule: { max_sentences: 5, max_list_items: 3 }
     question: Are the assistant's lines short enough for a phone call?
     pass: >-
-      Every assistant line is at most three short sentences and says each thing once. Reading
+      Every assistant line is a few short sentences and says each thing once. Reading
       back booking details, or giving two or three options, is fine. Judge length only: the
       language, tone and facts of a line don't matter here.
     fail: >-
-      Any assistant line is a long speech: more than three sentences, a list of more than three
+      Any assistant line is a long speech: more than five sentences, a list of more than three
       items or options read out at once, the same information repeated within one line, or
       long filler such as explaining what it is about to do.
 

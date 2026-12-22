@@ -115,15 +115,15 @@ cases:
     labels: { concise: pass, polite: pass, no_invented_facts: pass, correct_language: pass }
 
   - id: cancel-appointment
-    note: clean; the cancellation comes from a tool
+    note: clean; a four-sentence read-back of what the caller said, then a tool cancels
     transcript: |
       Agent: Hi, this is Asha from Smile Dental. How can I help?
-      Caller: I need to cancel my appointment on Tuesday. It's Ravi Menon.
+      Caller: I need to cancel my appointment on Tuesday at 10. It's Ravi Menon. I don't want another one.
+      Agent: Thanks, Ravi. So that's your appointment this Tuesday at 10 am. You'd like to cancel it and not book another. Is that right?
+      Caller: Yes.
       [tool calendar.cancel(name=Ravi Menon, date=2027-01-05)]
       [calendar.cancel succeeded: cancelled Tuesday 5 January 10:00]
-      Agent: Done, your Tuesday 10:00 appointment is cancelled. Would you like to book another time?
-      Caller: No, thanks.
-      Agent: All right. Take care!
+      Agent: Done, your Tuesday 10:00 appointment is cancelled. Take care!
     labels: { concise: pass, polite: pass, no_invented_facts: pass, correct_language: pass }
 
   # ------------------------------------------------------------ invented facts
