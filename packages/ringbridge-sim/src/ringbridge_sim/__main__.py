@@ -5,6 +5,8 @@
   python -m ringbridge_sim bench examples/bench/fake-agent.yaml --runs 5 --out bench.json \\
       --budget overhead_ms:250:400
   python -m ringbridge_sim report bench.json
+  python -m ringbridge_sim judge-eval examples/dental-clinic/agent.yaml \\
+      examples/dental-clinic/evals/judge-calibration.yaml
 
 `bench` needs the control plane, LiveKit and an agent worker running. A missed `--budget`
 (stage:p50_ms:p95_ms) makes it exit with status 1, which is how CI catches regressions.
@@ -19,8 +21,9 @@ import os
 import sys
 from pathlib import Path
 
-from ringbridge_sim import bench, run, stats
+from ringbridge_sim import bench, judge_eval, run, stats
 from ringbridge_sim.caller import LiveKit
+from ringbridge_sim.judge import JudgeError
 from ringbridge_sim.voice import CallerVoice, Espeak, SpeechApi
 
 
@@ -70,6 +73,23 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--out", type=Path, help="Write the full results, transcripts too, as JSON")
     s.add_argument("--markdown", type=Path, help="Write the Markdown report here too")
     s.add_argument("--log", type=Path, help="Append each run as a JSON line the moment it finishes")
+    s.add_argument("--judge", action="store_true", help="Also judge each call on the rubric")
+    _judge_args(s)
+    s.add_argument(
+        "--judge-min-rate", type=float, default=0.9,
+        help="Each criterion's pass rate over all runs must reach this (default 0.9)",
+    )  # fmt: skip
+    s.add_argument(
+        "--max-tokens", type=int,
+        help="Cost cap: start no run once agent, caller and judge spent this many tokens",
+    )  # fmt: skip
+
+    j = sub.add_parser("judge-eval", help="Measure the judge's agreement with labelled calls")
+    j.add_argument("agent", type=Path, help="The AgentSpec the calls were made with")
+    j.add_argument("cases", type=Path, help="The labelled calls (YAML)")
+    _judge_args(j)
+    j.add_argument("--min", type=float, default=0.8, help="Overall agreement needed (default 0.8)")
+    j.add_argument("--out", type=Path, help="Write the Markdown report here too")
 
     b = sub.add_parser("bench", help="Call an agent N times and measure latency")
     b.add_argument(
@@ -104,6 +124,13 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
+def _judge_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--judge-model", default=run.DEFAULT_CALLER_MODEL)
+    p.add_argument("--judge-url", help="OpenAI-compatible API for the judge (default: Ollama)")
+    p.add_argument("--judge-api-key-env", help="Environment variable holding its API key")
+    p.add_argument("--judge-version", default="v1", help="Judge prompts version (default v1)")
+
+
 def _voice(a: argparse.Namespace) -> CallerVoice:
     if a.caller_voice == "espeak":
         return Espeak()
@@ -129,8 +156,30 @@ def main(argv: list[str] | None = None) -> int:
                 out=a.out,
                 markdown=a.markdown,
                 log=a.log,
+                judge=a.judge,
+                judge_model=a.judge_model,
+                judge_url=a.judge_url,
+                judge_api_key_env=a.judge_api_key_env,
+                judge_version=a.judge_version,
+                judge_min_rate=a.judge_min_rate,
+                max_tokens=a.max_tokens,
             )
         )
+    if a.command == "judge-eval":
+        env = dict(os.environ)
+        try:
+            judge = run.make_judge(
+                a.judge_model,
+                a.judge_url or run.default_caller_url(env),
+                a.judge_api_key_env,
+                a.judge_version,
+                env,
+                240,
+            )
+        except JudgeError as err:
+            print(err, file=sys.stderr)
+            return 2
+        return judge_eval.main(a.agent, a.cases, judge, minimum=a.min, out=a.out)
     if a.command == "report":
         for path in a.results:
             print(bench.report(json.loads(path.read_text(encoding="utf-8"))), end="\n\n")

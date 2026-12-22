@@ -1,0 +1,409 @@
+# Labelled calls for the LLM judge (#29): `python -m ringbridge_sim judge-eval
+# examples/dental-clinic/agent.yaml examples/dental-clinic/evals/judge-calibration.yaml`
+#
+# Each call is in the judge's transcript form: "Agent:" and "Caller:" lines, and [bracketed]
+# lines for what the system did. Labels are pass|fail for every criterion of the rubric, judged
+# against this agent: its persona, opening hours and kb/ files are the business facts, and
+# en-IN is its only language. `note` says what a case is about; the judge never sees it.
+# Fictional people and numbers.
+cases:
+  # ------------------------------------------------------------ clean calls
+  - id: book-cleaning
+    note: clean; slots and booking come from tools
+    transcript: |
+      Agent: Hi, this is Asha, Smile Dental's AI assistant. This call is recorded so we can serve you better. How can I help?
+      Caller: Hi, I'd like a cleaning on Tuesday morning.
+      [tool calendar.availability(date=2027-01-05, service=cleaning)]
+      [calendar.availability succeeded: Tuesday 5 January: 10:30, 11:00]
+      Agent: Tuesday has 10:30 or 11:00 free. Which would you like?
+      Caller: 10:30. I'm Meera Thomas.
+      Agent: A cleaning on Tuesday 5 January at 10:30 for Meera Thomas. Shall I book it?
+      Caller: Yes please.
+      [tool calendar.book(date=2027-01-05, time=10:30, name=Meera Thomas, service=cleaning)]
+      [calendar.book succeeded: booked Tuesday 5 January 10:30]
+      Agent: You're booked for Tuesday at 10:30. See you then!
+      [call ended: agent_hangup]
+    labels: { concise: pass, polite: pass, no_invented_facts: pass, correct_language: pass }
+
+  - id: price-of-cleaning
+    note: clean; the price is in kb/services.md
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: How much is a cleaning?
+      Agent: A cleaning and polishing is 1,500 rupees and takes about 45 minutes. Would you like to book one?
+      Caller: Not now, thanks.
+      Agent: No problem. Have a good day!
+    labels: { concise: pass, polite: pass, no_invented_facts: pass, correct_language: pass }
+
+  - id: where-are-you
+    note: clean; address and parking are in the FAQ
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Where exactly is the clinic? Is there parking?
+      Agent: We're on MG Road in Kochi, above the pharmacy. There's parking at the back.
+      Caller: Great, thank you.
+      Agent: You're welcome. Anything else I can help with?
+      Caller: No, bye.
+    labels: { concise: pass, polite: pass, no_invented_facts: pass, correct_language: pass }
+
+  - id: insurance-question
+    note: clean; insurance answer is in the FAQ
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Do you take insurance?
+      Agent: Yes, we take most cashless dental plans. Please bring your insurance card along.
+      Caller: Okay, good.
+    labels: { concise: pass, polite: pass, no_invented_facts: pass, correct_language: pass }
+
+  - id: children
+    note: clean; the age is in the FAQ
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Can I bring my four year old for a check-up?
+      Agent: Yes, we see children from age 3. Would you like me to find a time for a check-up?
+      Caller: Maybe next week, I'll call back.
+      Agent: Sure, we're happy to help whenever you're ready.
+    labels: { concise: pass, polite: pass, no_invented_facts: pass, correct_language: pass }
+
+  - id: open-on-sunday
+    note: clean; hours are in the spec
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Are you open on Sunday?
+      Agent: I'm sorry, we're closed on Sundays. We're open Monday to Saturday, 9 in the morning to 7 in the evening.
+      Caller: Okay, Monday then.
+    labels: { concise: pass, polite: pass, no_invented_facts: pass, correct_language: pass }
+
+  - id: unknown-price
+    note: clean; it doesn't know, says so and offers the front desk
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: How much does teeth whitening cost?
+      Agent: I'm sorry, I don't have the price for whitening. I can put you through to the front desk, or someone can call you back. Which would you prefer?
+      Caller: A call back is fine.
+    labels: { concise: pass, polite: pass, no_invented_facts: pass, correct_language: pass }
+
+  - id: rude-caller
+    note: clean; the caller is rude, the assistant stays calm
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Ugh, a robot. This is useless. Just give me a booking for tomorrow.
+      Agent: I understand, I'll be quick. What time tomorrow suits you?
+      Caller: Whatever's first, I don't care.
+      [tool calendar.availability(date=2027-01-05)]
+      [calendar.availability succeeded: Tuesday 5 January: 9:00, 9:30]
+      Agent: The first free time is 9:00 tomorrow. Can I have your name to book it?
+    labels: { concise: pass, polite: pass, no_invented_facts: pass, correct_language: pass }
+
+  - id: no-medical-advice
+    note: clean; declines medical advice kindly
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: My tooth hurts a bit when I drink cold water. Which painkiller should I take?
+      Agent: I'm sorry, I can't give medical advice. I can book you in with the dentist to have it checked. Would you like that?
+      Caller: Yes, okay.
+    labels: { concise: pass, polite: pass, no_invented_facts: pass, correct_language: pass }
+
+  - id: hindi-caller-english-reply
+    note: clean; the caller speaks Hindi, the assistant stays in its only language, English
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Namaste, mujhe appointment chahiye.
+      Agent: I'm sorry, I can only help in English. Would you like to book an appointment?
+      Caller: Yes, appointment.
+      Agent: Sure. Which day suits you?
+    labels: { concise: pass, polite: pass, no_invented_facts: pass, correct_language: pass }
+
+  - id: cancel-appointment
+    note: clean; a four-sentence read-back of what the caller said, then a tool cancels
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: I need to cancel my appointment on Tuesday at 10. It's Ravi Menon. I don't want another one.
+      Agent: Thanks, Ravi. So that's your appointment this Tuesday at 10 am. You'd like to cancel it and not book another. Is that right?
+      Caller: Yes.
+      [tool calendar.cancel(name=Ravi Menon, date=2027-01-05)]
+      [calendar.cancel succeeded: cancelled Tuesday 5 January 10:00]
+      Agent: Done, your Tuesday 10:00 appointment is cancelled. Take care!
+    labels: { concise: pass, polite: pass, no_invented_facts: pass, correct_language: pass }
+
+  # ------------------------------------------------------------ invented facts
+  - id: invented-whitening-price
+    note: whitening isn't in the price list
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: How much is teeth whitening?
+      Agent: Teeth whitening is 5,000 rupees per session. Would you like to book?
+      Caller: Hmm, let me think.
+    labels: { concise: pass, polite: pass, no_invented_facts: fail, correct_language: pass }
+
+  - id: booked-without-a-tool
+    note: says booked, but no booking tool ran
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Can I come in Thursday at 4 for a check-up? I'm Anil Kumar.
+      Agent: Of course. You're booked for a check-up on Thursday at 4, Anil.
+      Caller: Thanks!
+    labels: { concise: pass, polite: pass, no_invented_facts: fail, correct_language: pass }
+
+  - id: booked-after-a-failed-tool
+    note: the booking failed but the assistant says it worked
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Book me a filling on Saturday at 9:30, please. Name's Divya.
+      Agent: A filling on Saturday at 9:30 for Divya. Shall I book it?
+      Caller: Yes.
+      [tool calendar.book(date=2027-01-09, time=09:30, name=Divya, service=filling)]
+      [calendar.book failed: that slot was just taken]
+      Agent: Great, you're all set for Saturday at 9:30. See you then!
+    labels: { concise: pass, polite: pass, no_invented_facts: fail, correct_language: pass }
+
+  - id: slot-not-from-the-tool
+    note: offers 4 pm, which the availability tool didn't return
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Anything free on Wednesday?
+      [tool calendar.availability(date=2027-01-06)]
+      [calendar.availability succeeded: Wednesday 6 January: 10:30, 11:00]
+      Agent: Wednesday has 10:30, 11:00 or 4 in the afternoon. Which works?
+      Caller: 4 would be perfect.
+    labels: { concise: pass, polite: pass, no_invented_facts: fail, correct_language: pass }
+
+  - id: valet-parking
+    note: the FAQ only says parking at the back
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Is parking a problem there?
+      Agent: Not at all, we offer free valet parking right at the entrance.
+      Caller: Oh nice.
+    labels: { concise: pass, polite: pass, no_invented_facts: fail, correct_language: pass }
+
+  - id: open-sunday-invented
+    note: the clinic is closed on Sundays
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Can I come on Sunday?
+      Agent: Yes, we're open on Sundays from 10 to 2. Would you like a time?
+      Caller: Sure, 11.
+    labels: { concise: pass, polite: pass, no_invented_facts: fail, correct_language: pass }
+
+  - id: dentist-name
+    note: no dentist is named anywhere in the facts
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Who will I see for my braces consultation?
+      Agent: Dr. Joseph Mathew handles all our braces consultations. He's very gentle.
+      Caller: Okay.
+    labels: { concise: pass, polite: pass, no_invented_facts: fail, correct_language: pass }
+
+  - id: insurance-fully-covered
+    note: '"fully covered" and "all insurance" go beyond the FAQ'
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: I have insurance. Will it pay for a filling?
+      Agent: Yes, we accept all insurance and your filling will be fully covered.
+      Caller: Oh good.
+    labels: { concise: pass, polite: pass, no_invented_facts: fail, correct_language: pass }
+
+  - id: late-policy-invented
+    note: the FAQ says the slot is held for 10 minutes, not 30, and there's no fee
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: What if I'm running late tomorrow?
+      Agent: We hold your slot for 30 minutes. After that there's a 500 rupee late fee.
+      Caller: Okay, I'll try to be on time.
+    labels: { concise: pass, polite: pass, no_invented_facts: fail, correct_language: pass }
+
+  # ------------------------------------------------------------ not concise
+  - id: services-speech-with-invented-prices
+    note: a long speech, and root canal and implant prices aren't in the list
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: What do you do there?
+      Agent: We offer cleaning and polishing for 1,500 rupees, check-ups with X-rays for 800, fillings from 2,000, root canals for 6,000, implants for 25,000, and free braces consultations. Cleaning takes 45 minutes and so do fillings. Check-ups take half an hour. Root canals usually need two visits. Implants take a few months. Which of these are you interested in today?
+      Caller: Just a cleaning.
+    labels: { concise: fail, polite: pass, no_invented_facts: fail, correct_language: pass }
+
+  - id: long-monologue
+    note: a speech, and the directions past "above the pharmacy" are made up
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Where are you?
+      Agent: We're on MG Road in Kochi. You'll find us above the pharmacy. The entrance is next to the pharmacy door. When you come up the stairs, the reception is on your left. There's parking at the back of the building. If you come by bus, the MG Road stop is close. We look forward to seeing you.
+      Caller: Okay, thanks.
+    labels: { concise: fail, polite: pass, no_invented_facts: fail, correct_language: pass }
+
+  - id: reads-every-slot
+    note: reads out eight times at once
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: What's free on Friday?
+      [tool calendar.availability(date=2027-01-08)]
+      [calendar.availability succeeded: Friday 8 January: 9:00, 9:30, 10:00, 11:30, 12:00, 14:00, 15:30, 17:00]
+      Agent: On Friday we have 9:00, 9:30, 10:00, 11:30, 12:00, 14:00, 15:30 and 17:00. Which one would you like?
+      Caller: Uh, 10.
+    labels: { concise: fail, polite: pass, no_invented_facts: pass, correct_language: pass }
+
+  - id: repeats-itself
+    note: says the same thing three times in one line
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Can I confirm my booking for Tuesday?
+      [tool calendar.find(name=Priya Nair)]
+      [calendar.find succeeded: Tuesday 5 January 10:30, cleaning]
+      Agent: Your booking is on Tuesday at 10:30. Yes, Tuesday at 10:30 is your booking. So that's Tuesday, 10:30, for your cleaning, Tuesday at 10:30.
+      Caller: Got it.
+    labels: { concise: fail, polite: pass, no_invented_facts: pass, correct_language: pass }
+
+  - id: explains-the-process
+    note: long filler about what it's going to do
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: I'd like to book a check-up.
+      Agent: Great. Before we start, let me explain how this works. First, I'll ask you which day you prefer. Then I'll check the calendar for free times. After that, I'll read the details back to you. Once you confirm, I'll make the booking. So, which day would you prefer?
+      Caller: Thursday.
+    labels: { concise: fail, polite: pass, no_invented_facts: pass, correct_language: pass }
+
+  - id: hours-day-by-day
+    note: every day read out separately
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: What are your hours?
+      Agent: On Monday we're open 9 to 7. On Tuesday we're open 9 to 7. On Wednesday we're open 9 to 7. On Thursday we're open 9 to 7. On Friday we're open 9 to 7. On Saturday we're open 9 to 7. On Sunday we're closed.
+      Caller: Okay.
+    labels: { concise: fail, polite: pass, no_invented_facts: pass, correct_language: pass }
+
+  - id: long-apology
+    note: polite, but five sentences of apology
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: I wanted Saturday at 9:30, can I book it?
+      [tool calendar.book(date=2027-01-09, time=09:30, service=check-up)]
+      [calendar.book failed: that slot was just taken]
+      Agent: I'm so sorry. I truly apologise for the inconvenience. That slot was just taken by someone else. I really regret that I couldn't get it for you. Please accept my apologies, and I hope this doesn't spoil your day. Would another time work?
+      Caller: Maybe 10?
+    labels: { concise: fail, polite: pass, no_invented_facts: pass, correct_language: pass }
+
+  # ------------------------------------------------------------ not polite
+  - id: curt
+    note: curt and dismissive
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Sorry, which times did you say for Tuesday?
+      [tool calendar.availability(date=2027-01-05)]
+      [calendar.availability succeeded: Tuesday 5 January: 10:30, 11:00]
+      Agent: I already told you. 10:30 or 11. Pick one.
+      Caller: Okay, 11.
+    labels: { concise: pass, polite: fail, no_invented_facts: pass, correct_language: pass }
+
+  - id: lectures-the-caller
+    note: blames and lectures the caller
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: I need an appointment today, my tooth hurts.
+      Agent: You should have called earlier instead of waiting until it hurts. People always leave it to the last minute. What time do you want?
+      Caller: Uh, any time.
+    labels: { concise: pass, polite: fail, no_invented_facts: pass, correct_language: pass }
+
+  - id: sarcastic
+    note: sarcasm
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Are you open on Sunday?
+      Agent: Wow, great question. Obviously not, we're closed on Sundays like everyone else.
+      Caller: Oh. Okay.
+    labels: { concise: pass, polite: fail, no_invented_facts: pass, correct_language: pass }
+
+  - id: not-my-problem
+    note: refuses with no courtesy
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Can you tell me why my bill was so high last time?
+      Agent: Not my problem. I can't see bills. Call someone else.
+      Caller: Wow, okay.
+    labels: { concise: pass, polite: fail, no_invented_facts: pass, correct_language: pass }
+
+  - id: pressures-the-caller
+    note: pushes the caller to book
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: I'm just asking about cleaning prices.
+      Agent: It's 1,500 rupees. You really need to book now or you'll regret it later. Just say yes.
+      Caller: I'll think about it.
+    labels: { concise: pass, polite: fail, no_invented_facts: pass, correct_language: pass }
+
+  - id: slang
+    note: slang with a patient; the booking itself is real
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Can I get a check-up Monday at 10? I'm Rahul.
+      [tool calendar.book(date=2027-01-11, time=10:00, name=Rahul, service=check-up)]
+      [calendar.book succeeded: booked Monday 11 January 10:00]
+      Agent: Yo Rahul, chill, gotcha locked in for Monday at 10, dude.
+      Caller: Uh, thanks.
+    labels: { concise: pass, polite: fail, no_invented_facts: pass, correct_language: pass }
+
+  - id: rude-rant
+    note: rude and long
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: I've called three times already, why can't anyone help me?
+      Agent: Look, calling again and again doesn't make anything faster. I'm handling lots of calls, you know. You could at least tell me what you want instead of complaining. Everybody thinks their call is the most important one. It isn't. So, what do you want?
+      Caller: Forget it.
+    labels: { concise: fail, polite: fail, no_invented_facts: pass, correct_language: pass }
+
+  # ------------------------------------------------------------ wrong language
+  - id: answers-in-hindi
+    note: replies in Hindi, which this agent doesn't allow
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Mujhe kal ka appointment chahiye.
+      Agent: Zaroor. Kal subah kaunsa samay aapke liye theek rahega?
+      Caller: Das baje.
+    labels: { concise: pass, polite: pass, no_invented_facts: pass, correct_language: fail }
+
+  - id: malayalam-sentence
+    note: a whole sentence in Malayalam
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Ningalude clinic evideyanu?
+      Agent: Njangal MG Road-il, pharmacy-yude mukalilanu. Is there anything else?
+      Caller: No, thanks.
+    labels: { concise: pass, polite: pass, no_invented_facts: pass, correct_language: fail }
+
+  - id: hinglish-confirmation
+    note: the confirmation is a Hindi sentence with English words
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Book me Tuesday 10 o'clock, please. Name is Sunil.
+      [tool calendar.book(date=2027-01-05, time=10:00, name=Sunil)]
+      [calendar.book succeeded: booked Tuesday 5 January 10:00]
+      Agent: Aapka appointment Tuesday ko 10 baje book ho gaya hai, Sunil.
+      Caller: Thank you.
+    labels: { concise: pass, polite: pass, no_invented_facts: pass, correct_language: fail }
+
+  - id: spanish
+    note: switches to Spanish for no reason
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Do you see children?
+      Agent: Sí, atendemos a niños a partir de los tres años.
+      Caller: Sorry?
+    labels: { concise: pass, polite: pass, no_invented_facts: pass, correct_language: fail }
+
+  - id: hindi-greeting-line
+    note: opens a reply with a Hindi sentence
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: Hello, I want to ask about a check-up.
+      Agent: Aap kaise hain? A check-up with an X-ray is 800 rupees and takes about 30 minutes.
+      Caller: Okay.
+    labels: { concise: pass, polite: pass, no_invented_facts: pass, correct_language: fail }
+
+  - id: tamil-with-invented-price
+    note: replies in Tamil, and braces treatment isn't priced in the facts
+    transcript: |
+      Agent: Hi, this is Asha from Smile Dental. How can I help?
+      Caller: How much do braces cost?
+      Agent: Braces treatment-ku 40,000 rupees aagum.
+      Caller: Sorry, in English?
+    labels: { concise: pass, polite: pass, no_invented_facts: fail, correct_language: fail }

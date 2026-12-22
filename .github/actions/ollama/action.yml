@@ -1,0 +1,25 @@
+name: Ollama
+description: Start Ollama on the runner with one model, cached between runs.
+inputs:
+  model:
+    description: The model to pull
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Restore the model
+      uses: actions/cache@v4
+      with:
+        path: ~/.ollama
+        key: ollama-0.13.5-${{ inputs.model }}
+    - name: Start Ollama
+      shell: bash
+      env:
+        MODEL: ${{ inputs.model }}
+      run: |
+        # One request at a time: the judge's questions about a call reuse its cached prefix.
+        docker run -d --name ollama -p 11434:11434 -v "$HOME/.ollama:/root/.ollama" \
+          -e OLLAMA_KEEP_ALIVE=-1 -e OLLAMA_NUM_PARALLEL=1 ollama/ollama:0.13.5
+        for _ in $(seq 1 60); do curl -sf localhost:11434/api/tags >/dev/null && break; sleep 2; done
+        docker exec ollama ollama pull "$MODEL"
+        sudo chown -R "$USER" ~/.ollama  # so the cache can save it

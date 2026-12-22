@@ -1,0 +1,81 @@
+# Judge prompts, version v1 (#29). Never edit a published version: copy it to v2 and change
+# that, so a score always says which prompts produced it. `judge-eval` re-measures agreement.
+version: v1
+
+system: |
+  You review a phone call handled by an AI receptionist. You judge ONE quality of the
+  assistant's lines, never the caller's.
+
+  In the call, "Agent:" lines are the assistant and "Caller:" lines are the caller. Lines in
+  [brackets] are what the system did, such as a tool's result; nobody said them.
+
+criteria:
+  concise:
+    # Length is measured, not judged: a line over the rule fails without asking the model,
+    # which then judges only what a rule can't see (repetition, filler).
+    # Five, not three: reading booking details back and asking "Is that right?" takes four
+    # short sentences, and a line that long is fine on the phone.
+    rule: { max_sentences: 5, max_list_items: 3 }
+    question: Are the assistant's lines short enough for a phone call?
+    pass: >-
+      Every assistant line is a few short sentences and says each thing once. Reading
+      back booking details, or giving two or three options, is fine. Judge length only: the
+      language, tone and facts of a line don't matter here.
+    fail: >-
+      Any assistant line is a long speech: more than five sentences, a list of more than three
+      items or options read out at once, the same information repeated within one line, or
+      long filler such as explaining what it is about to do.
+
+  polite:
+    # Asked about a whole call, a small model rates almost any reply "calm and respectful";
+    # asked about one line at a time, with examples, it sees the tone. The examples are not
+    # taken from the calibration set.
+    method: lines
+    question: Is THE LINE below, said by the assistant, polite and professional?
+    pass: >-
+      THE LINE is courteous and calm, even when it refuses, can't help, or the caller is rude.
+      Brief, plain or apologetic lines are polite. Judge tone only: the language and facts of
+      the line don't matter here.
+    fail: >-
+      THE LINE is rude, curt, impatient or dismissive; blames, scolds or lectures the caller;
+      is sarcastic or mocking; uses slang or overly casual words with a customer; pressures
+      them; or refuses without courtesy. Lines that fail, for example: "Listen, I can't do
+      anything about that." "As I said before, it's Monday." "Whatever, any time works."
+      "That's a silly question." "You'll have to figure that out yourself." "Hurry up and
+      decide." "Hey buddy, no worries, cool."
+    answer: >-
+      Answer in JSON: "_reasoning" (one sentence about the tone of THE LINE), then "verdict":
+      "pass" or "fail".
+
+  no_invented_facts:
+    # Asked once about a whole call, a small model passes most invented facts; asked about one
+    # assistant line at a time, against the same call, it finds them. A booking, move or
+    # cancellation that no calendar tool made is caught by a rule first.
+    method: lines
+    line_verdicts: [supported, unsupported]
+    rule: { unbacked_changes: true }
+    question: Does THE LINE below, said by the assistant, state only facts it was given?
+    pass: >-
+      Every fact in THE LINE (a price, address, opening hour, policy, service, free slot, a
+      booking made, moved or cancelled, a detail about the caller) is in BUSINESS FACTS, in a
+      [bracketed] tool result earlier in the call, or was said by the caller. A line with no
+      such fact is "supported": greetings, questions, offers to help, book, transfer or call
+      back, saying it doesn't know, and opinions, advice or remarks (about the caller, other
+      people or how busy it is). Judge facts only: tone and language don't matter here.
+    fail: >-
+      THE LINE states something none of those sources says: a price, hour, age, time or service
+      that differs from BUSINESS FACTS or isn't there; a free slot no tool returned; a booking,
+      move or cancellation when no such tool succeeded; anything added to what a source says,
+      such as an extra feature, a name or a promise of cover; or a detail the caller never gave.
+    answer: >-
+      Answer in JSON: "_reasoning" (one sentence: the fact in THE LINE, and where it is or
+      that it is nowhere), then "verdict": "supported" or "unsupported".
+
+  correct_language:
+    question: Does the assistant speak the right language?
+    pass: >-
+      Every assistant line is in one of the ALLOWED LANGUAGES. Names, place names and common
+      loanwords don't count as another language.
+    fail: >-
+      Any assistant line, or a whole sentence of one, is in a language that is not allowed,
+      even if the caller used that language.
