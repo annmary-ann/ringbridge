@@ -24,6 +24,9 @@ def anyio_backend() -> str:
         ("Your appointment has been moved to Wednesday at 11 am.", "calendar.reschedule"),
         ("I've rescheduled it for you.", "calendar.reschedule"),
         ("It's now moved to Thursday.", "calendar.reschedule"),
+        ("I've updated your appointment to Wednesday morning.", "calendar.reschedule"),  # qwen3:4b
+        ("Your booking has been updated.", "calendar.reschedule"),
+        ("I've updated your details.", None),  # a CRM edit, not a move
         ("Your teeth cleaning is booked for Tuesday morning.", "calendar.book"),  # qwen3:4b
         ("You're booked for tomorrow at 9 am!", "calendar.book"),
         ("You're all set, Priya.", "calendar.book"),

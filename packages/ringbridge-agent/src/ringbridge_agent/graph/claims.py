@@ -37,6 +37,11 @@ _DONE: dict[str, re.Pattern[str]] = {
     "calendar.reschedule": re.compile(
         r"\b(?:i'?ve|i have|has been|have been|is now|it'?s now|successfully)\s+(?:\w+\s+){0,2}?"
         r"(?:moved|rescheduled|changed)\b"
+        # "I've updated your appointment to Wednesday" (qwen3:4b, #29's first CI run). Only
+        # about an appointment: "I've updated your details" is a CRM edit, not a move.
+        r"|\b(?:i'?ve|i have)\s+(?:now\s+|just\s+)?updated\s+(?:your|the)\s+"
+        r"(?:appointment|booking|visit)\b"
+        r"|\b(?:appointment|booking|visit)\s+(?:has been|is now)\s+updated\b"
         r"|\b(?:shift|move) (?:ho gay[ai]|kar diy[ai])\b",
         re.IGNORECASE,
     ),

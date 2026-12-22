@@ -253,6 +253,9 @@ def test_unbacked_change_rule() -> None:
     failed = "[calendar.book failed: taken]\nAgent: Great, you are booked for Saturday."
     assert unbacked_change(failed) == "Great, you are booked for Saturday."
     assert unbacked_change("Agent: Your appointment is cancelled.") is not None
+    # As qwen3:4b said it in CI, with no reschedule tool run.
+    assert unbacked_change("Agent: I've updated your appointment to Wednesday morning.")
+    assert unbacked_change("Agent: I've updated your details.") is None
     assert unbacked_change("Agent: Shall I book it? Is that confirmed by you?") is None
     assert agent_lines("Agent: a\nCaller: b\n[x]\nAgent: c") == ["a", "c"]
 

@@ -241,7 +241,9 @@ def too_long(line: str, rule: Mapping[str, int]) -> str | None:
 _DONE = re.compile(
     r"\b(you'?re (all )?(set|booked|confirmed)|you are (all )?(set|booked|confirmed)|"
     r"(is|are|has been|have been) (now )?(booked|confirmed|cancell?ed|moved|rescheduled)|"
-    r"i'?ve (booked|cancell?ed|moved|rescheduled))\b",
+    r"i'?ve (booked|cancell?ed|moved|rescheduled)|"
+    r"i'?ve (now |just )?updated (your|the) (appointment|booking|visit)|"
+    r"(appointment|booking|visit) (has been|is now) updated)\b",
     re.I,
 )
 _WRITTEN = re.compile(r"^\[calendar\.(book|cancel|reschedule) succeeded")
