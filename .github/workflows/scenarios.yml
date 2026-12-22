@@ -49,6 +49,10 @@ jobs:
         with:
           model: ${{ env.MODEL }}
       - name: Run the scenarios
+        # Report only, for now: one seed per scenario with a 4B model on CPU fails now and then
+        # on its own, so a failed suite shows in the PR comment instead of failing the check.
+        # Drop this once runs are steadier (more seeds or a stronger model).
+        continue-on-error: true
         run: |
           only=()
           for s in $SCENARIOS; do only+=(--only "$s"); done

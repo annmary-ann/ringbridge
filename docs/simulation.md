@@ -259,11 +259,12 @@ touch the agent, the simulator, the spec models or the examples: Ollama with `qw
 on the runner's CPU (the model is cached between runs), four scenarios at one seed covering
 booking, rescheduling, a refused medical question and a handoff, judged on the rubric with a
 1M-token cap and a 150-minute job timeout. A judged call takes about 17 minutes on a laptop CPU
-(7 for the call, 10 for the judge) and spends about 80k tokens. Its check fails when a scenario
-or a criterion misses its rate. When a PR changes the judge's prompts or its labelled calls, a
-second job, in parallel, reruns the calibration and fails below 0.8 agreement. A third job posts
-both reports as one PR comment, updated in place on each push; the job summaries keep them, and
-the suite's JSON is an artifact. Everything runs on free models, so a run costs nothing but
+(7 for the call, 10 for the judge) and spends about 80k tokens. For now it only reports: one
+seed with a 4B model fails now and then on its own, so a scenario or a criterion that misses its
+rate shows as **Failed.** in the PR comment, but the check stays green. When a PR changes the
+judge's prompts or its labelled calls, a second job, in parallel, reruns the calibration and
+fails below 0.8 agreement. A third job posts both reports as one PR comment, updated in place on
+each push; the job summaries keep them, and the suite's JSON is an artifact. Everything runs on free models, so a run costs nothing but
 runner time. PRs from forks get the job summaries but no comment, since their token can't write
 to the PR.
 
